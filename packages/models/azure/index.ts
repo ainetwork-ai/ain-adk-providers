@@ -51,11 +51,16 @@ export interface AzureOpenAIConfig {
 	timeout?: number;
 	/** Maximum number of automatic retries. Defaults to 1. */
 	maxRetries?: number;
+	/** Send attached image artifacts as native content blocks. Defaults to
+	 * true; set false for deployments without vision input, which otherwise
+	 * reject the request. */
+	nativeInput?: boolean;
 }
 
 export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 	private client: AzureOpenAIClient;
 	private modelName: string;
+	private nativeInput: boolean;
 
 	constructor({
 		endpoint,
@@ -66,6 +71,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		modelName,
 		timeout = DEFAULT_TIMEOUT_MS,
 		maxRetries = DEFAULT_MAX_RETRIES,
+		nativeInput = true,
 	}: AzureOpenAIConfig) {
 		super();
 		const options = {
@@ -79,6 +85,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		};
 		this.client = new AzureOpenAIClient(options);
 		this.modelName = modelName;
+		this.nativeInput = nativeInput;
 	}
 
 	private getMessageRole(role: MessageRole) {
@@ -132,7 +139,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		params: ModelGenerateMessagesParams,
 	): Promise<ChatCompletionContentPartImage[]> {
 		const { input, resolveArtifactContent } = params;
-		if (!input || !resolveArtifactContent) {
+		if (!this.nativeInput || !input || !resolveArtifactContent) {
 			return [];
 		}
 

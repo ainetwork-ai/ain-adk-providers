@@ -87,6 +87,24 @@ describe("AzureOpenAI.generateMessages native artifact input", () => {
 		}
 	});
 
+	it("does not load artifacts when nativeInput is disabled", async () => {
+		const resolve = bytes();
+		const messages = await new AzureOpenAI({
+			endpoint: "https://example.azure.test",
+			apiKey: "test-key",
+			apiVersion: "2024-10-21",
+			modelName: "gpt-test",
+			nativeInput: false,
+		}).generateMessages({
+			query: QUERY,
+			input: inputWith("image/png", 3),
+			resolveArtifactContent: resolve,
+		});
+
+		expect(resolve).not.toHaveBeenCalled();
+		expect(messages.at(-1)).toEqual({ role: "user", content: QUERY });
+	});
+
 	it("keeps string content when no loader is given", async () => {
 		const messages = await makeProvider().generateMessages({
 			query: QUERY,

@@ -80,8 +80,8 @@ describe("GeminiModel.generateMessages native artifact input", () => {
 		expect(messages.at(-1)).toEqual({ role: "user", parts: [{ text: QUERY }] });
 	});
 
-	it("skips artifacts over the 15MB budget or without a size", async () => {
-		for (const size of [15 * 1024 * 1024 + 1, undefined]) {
+	it("skips artifacts over the 14MB budget or without a size", async () => {
+		for (const size of [14 * 1024 * 1024 + 1, undefined]) {
 			const resolve = bytes();
 			const messages = await makeProvider().generateMessages({
 				query: QUERY,
@@ -95,6 +95,22 @@ describe("GeminiModel.generateMessages native artifact input", () => {
 				parts: [{ text: QUERY }],
 			});
 		}
+	});
+
+	it("does not load artifacts when nativeInput is disabled", async () => {
+		const resolve = bytes();
+		const messages = await new GeminiModel({
+			apiKey: "k",
+			modelName: "m",
+			nativeInput: false,
+		}).generateMessages({
+			query: QUERY,
+			input: inputWith("image/png", 3),
+			resolveArtifactContent: resolve,
+		});
+
+		expect(resolve).not.toHaveBeenCalled();
+		expect(messages.at(-1)).toEqual({ role: "user", parts: [{ text: QUERY }] });
 	});
 
 	it("keeps string content when no loader is given", async () => {

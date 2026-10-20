@@ -31,6 +31,15 @@ import {
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const PROVIDER = "gemini";
+const NATIVE_INPUT_MIME_TYPES = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+	"image/gif",
+	"application/pdf",
+]);
+// ponytail: fixed per-request budget (raw bytes, ~20MB as base64, Gemini's inline request cap); make it a constructor option if deployments differ
+const MAX_INLINE_BYTES = 15 * 1024 * 1024;
 
 // Sentinel role used to carry the system prompt inside the message array
 // until fetch time, where it is extracted into config.systemInstruction.
@@ -129,7 +138,53 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 		};
 	}
 
-	generateMessages(params: ModelGenerateMessagesParams): Content[] {
+	/**
+	 * Loads the current input's image/PDF artifacts as inlineData parts,
+	 * within MAX_INLINE_BYTES. Anything skipped or failing stays as the text
+	 * fallback already serialized into `query`.
+	 */
+	private async loadInlineParts(
+		params: ModelGenerateMessagesParams,
+	): Promise<Part[]> {
+		const { input, resolveArtifactContent } = params;
+		if (!input || !resolveArtifactContent) {
+			return [];
+		}
+
+		const inlineParts: Part[] = [];
+		let usedBytes = 0;
+		for (const part of input.parts) {
+			if (
+				part.kind !== "artifact" ||
+				!part.mimeType ||
+				!NATIVE_INPUT_MIME_TYPES.has(part.mimeType) ||
+				part.size === undefined ||
+				usedBytes + part.size > MAX_INLINE_BYTES
+			) {
+				continue;
+			}
+			try {
+				const { body } = await resolveArtifactContent(part.artifactId);
+				usedBytes += part.size;
+				inlineParts.push({
+					inlineData: {
+						mimeType: part.mimeType,
+						data: Buffer.from(body).toString("base64"),
+					},
+				});
+			} catch (error) {
+				loggers.model.warn(`[${PROVIDER}] artifact load failed`, {
+					artifactId: part.artifactId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+		return inlineParts;
+	}
+
+	async generateMessages(
+		params: ModelGenerateMessagesParams,
+	): Promise<Content[]> {
 		const { query, thread, systemPrompt } = params;
 		const messages: Content[] = !systemPrompt
 			? []
@@ -157,7 +212,10 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 						parts: [{ text }],
 					};
 				});
-		const userContent: Content = { role: "user", parts: [{ text: query }] };
+		const userContent: Content = {
+			role: "user",
+			parts: [{ text: query }, ...(await this.loadInlineParts(params))],
+		};
 		return messages.concat(sessionContent).concat(userContent);
 	}
 

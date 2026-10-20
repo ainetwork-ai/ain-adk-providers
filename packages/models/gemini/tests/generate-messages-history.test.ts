@@ -4,7 +4,7 @@ import { GeminiModel } from "../index";
 describe("GeminiModel.generateMessages history reconstruction", () => {
 	// Regression: the ADK hands providers normalized (schemaVersion 2) threads;
 	// history turns used to flatten to "".
-	it("flattens canonical history messages", () => {
+	it("flattens canonical history messages", async () => {
 		const provider = new GeminiModel({ apiKey: "k", modelName: "m" });
 		const thread = {
 			messages: [
@@ -28,7 +28,7 @@ describe("GeminiModel.generateMessages history reconstruction", () => {
 			],
 		} as unknown as ThreadObject;
 
-		const messages = provider.generateMessages({ query: "다음", thread });
+		const messages = await provider.generateMessages({ query: "다음", thread });
 
 		expect(messages).toEqual([
 			{ role: "user", parts: [{ text: "첫 질문" }] },

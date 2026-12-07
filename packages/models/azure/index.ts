@@ -29,6 +29,14 @@ import type {
 	ChatCompletionMessageToolCall,
 	ChatCompletionTool,
 } from "openai/resources";
+import {
+	type AzureReasoningConfig,
+	type AzureReasoningEffort,
+	resolveReasoningConfig,
+	type ToolCallApi,
+} from "./reasoning-config";
+
+export type { AzureReasoningEffort, ToolCallApi } from "./reasoning-config";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_RETRIES = 1;
@@ -45,11 +53,27 @@ export interface AzureOpenAIConfig {
 	timeout?: number;
 	/** Maximum number of automatic retries. Defaults to 1. */
 	maxRetries?: number;
+	/**
+	 * Reasoning effort for calls without tools.
+	 * Defaults to env `AZURE_OPENAI_REASONING_EFFORT`; unset sends none.
+	 */
+	reasoningEffort?: AzureReasoningEffort;
+	/**
+	 * Reasoning effort for calls with tools.
+	 * Defaults to env `AZURE_OPENAI_TOOL_REASONING_EFFORT`; unset sends none.
+	 */
+	toolReasoningEffort?: AzureReasoningEffort;
+	/**
+	 * API for calls with tools: "chat" (Chat Completions) or "responses".
+	 * Defaults to env `AZURE_OPENAI_TOOL_CALL_API`, then "chat".
+	 */
+	toolCallApi?: ToolCallApi;
 }
 
 export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 	private client: AzureOpenAIClient;
 	private modelName: string;
+	private reasoning: AzureReasoningConfig;
 
 	constructor({
 		endpoint,
@@ -60,6 +84,9 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		modelName,
 		timeout = DEFAULT_TIMEOUT_MS,
 		maxRetries = DEFAULT_MAX_RETRIES,
+		reasoningEffort,
+		toolReasoningEffort,
+		toolCallApi,
 	}: AzureOpenAIConfig) {
 		super();
 		const options = {
@@ -73,6 +100,35 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		};
 		this.client = new AzureOpenAIClient(options);
 		this.modelName = modelName;
+		this.reasoning = resolveReasoningConfig({
+			reasoningEffort,
+			toolReasoningEffort,
+			toolCallApi,
+		});
+	}
+
+	/**
+	 * Effort for one call. Precedence: call options > constructor > env > none.
+	 * A tool call never borrows the plain effort.
+	 */
+	private effortFor(
+		kind: "tool" | "plain",
+		options?: ModelFetchOptions,
+	): AzureReasoningEffort | undefined {
+		return (
+			options?.reasoning ??
+			(kind === "tool"
+				? this.reasoning.toolReasoningEffort
+				: this.reasoning.reasoningEffort)
+		);
+	}
+
+	private reasoningParam(
+		kind: "tool" | "plain",
+		options?: ModelFetchOptions,
+	): { reasoning_effort?: AzureReasoningEffort } {
+		const effort = this.effortFor(kind, options);
+		return effort ? { reasoning_effort: effort } : {};
 	}
 
 	private getMessageRole(role: MessageRole) {
@@ -186,7 +242,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 			const response = await this.client.chat.completions.create({
 				model: this.modelName,
 				messages,
-				reasoning_effort: options?.reasoning,
+				...this.reasoningParam("plain", options),
 				verbosity: options?.verbosity,
 			});
 			this.logCallSuccess("fetch", startedAt);
@@ -218,7 +274,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 					messages,
 					tools: functions,
 					tool_choice: options?.toolChoice ?? "auto",
-					reasoning_effort: options?.reasoning,
+					...this.reasoningParam("tool", options),
 					verbosity: options?.verbosity,
 				});
 				this.logCallSuccess("fetchWithContextMessage", startedAt);
@@ -277,7 +333,10 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 						}
 					: {}),
 				stream: true,
-				reasoning_effort: options?.reasoning,
+				...this.reasoningParam(
+					functions.length > 0 ? "tool" : "plain",
+					options,
+				),
 				verbosity: options?.verbosity,
 			});
 			return this.withStreamLogging(

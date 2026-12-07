@@ -158,6 +158,134 @@ describe("AzureOpenAI options forwarding", () => {
 	});
 });
 
+describe("AzureOpenAI reasoning effort config", () => {
+	const ENV_KEYS = [
+		"AZURE_OPENAI_REASONING_EFFORT",
+		"AZURE_OPENAI_TOOL_REASONING_EFFORT",
+		"AZURE_OPENAI_TOOL_CALL_API",
+	];
+
+	function setEnv(values: Record<string, string>) {
+		for (const [k, v] of Object.entries(values)) process.env[k] = v;
+	}
+
+	function oneTool(provider: AzureOpenAI) {
+		return provider.convertToolsToFunctions([
+			{ toolName: "t1", description: "d", inputSchema: { type: "object" } },
+			// biome-ignore lint/suspicious/noExplicitAny: minimal test fixture
+		] as any);
+	}
+
+	afterEach(() => {
+		for (const k of ENV_KEYS) delete process.env[k];
+	});
+
+	it("fetch uses AZURE_OPENAI_REASONING_EFFORT", async () => {
+		setEnv({ AZURE_OPENAI_REASONING_EFFORT: "high" });
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = makeProvider();
+
+		await provider.fetch(userMessages);
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("high");
+	});
+
+	it("chat tool call uses AZURE_OPENAI_TOOL_REASONING_EFFORT", async () => {
+		setEnv({
+			AZURE_OPENAI_REASONING_EFFORT: "high",
+			AZURE_OPENAI_TOOL_REASONING_EFFORT: "none",
+		});
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = makeProvider();
+
+		await provider.fetchWithContextMessage(userMessages, oneTool(provider));
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("none");
+	});
+
+	it("stream with functions uses the tool effort", async () => {
+		setEnv({
+			AZURE_OPENAI_REASONING_EFFORT: "medium",
+			AZURE_OPENAI_TOOL_REASONING_EFFORT: "none",
+		});
+		mockCreate.mockResolvedValue(fakeStream());
+		const provider = makeProvider();
+
+		await provider.fetchStreamWithContextMessage(
+			userMessages,
+			oneTool(provider),
+		);
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("none");
+	});
+
+	it("stream without functions uses the plain effort", async () => {
+		setEnv({
+			AZURE_OPENAI_REASONING_EFFORT: "medium",
+			AZURE_OPENAI_TOOL_REASONING_EFFORT: "none",
+		});
+		mockCreate.mockResolvedValue(fakeStream());
+		const provider = makeProvider();
+
+		await provider.fetchStreamWithContextMessage(userMessages, []);
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("medium");
+	});
+
+	it("tool call does not borrow the plain effort", async () => {
+		setEnv({ AZURE_OPENAI_REASONING_EFFORT: "high" });
+		mockCreate.mockResolvedValue(fakeStream());
+		const provider = makeProvider();
+
+		await provider.fetchStreamWithContextMessage(
+			userMessages,
+			oneTool(provider),
+		);
+
+		expect(Object.hasOwn(mockCreate.mock.calls[0][0], "reasoning_effort")).toBe(
+			false,
+		);
+	});
+
+	it("options.reasoning wins over env", async () => {
+		setEnv({ AZURE_OPENAI_REASONING_EFFORT: "high" });
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = makeProvider();
+
+		await provider.fetch(userMessages, { reasoning: "low" });
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("low");
+	});
+
+	it("constructor reasoningEffort wins over env", async () => {
+		setEnv({ AZURE_OPENAI_REASONING_EFFORT: "high" });
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = new AzureOpenAI({
+			endpoint: "https://example.azure.test",
+			apiKey: "test-key",
+			apiVersion: "2024-10-21",
+			modelName: "gpt-test",
+			reasoningEffort: "max",
+		});
+
+		await provider.fetch(userMessages);
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("max");
+	});
+
+	it("no config sends no reasoning_effort", async () => {
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = makeProvider();
+
+		await provider.fetch(userMessages);
+		await provider.fetchWithContextMessage(userMessages, oneTool(provider));
+
+		for (const [payload] of mockCreate.mock.calls) {
+			expect(Object.hasOwn(payload, "reasoning_effort")).toBe(false);
+		}
+	});
+});
+
 describe("AzureOpenAI role mapping", () => {
 	it("maps MODEL history messages to role 'assistant'", () => {
 		const provider = makeProvider();

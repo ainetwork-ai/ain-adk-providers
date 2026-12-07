@@ -34,10 +34,25 @@ This repository is managed using [Lerna](https://lerna.js.org/) and [Yarn Worksp
 -   With `toolCallApi` set to `responses`, calls with tools use the Responses API: `store: false`, and encrypted reasoning is carried between tool-loop turns. The request `model` is `deployment`, or `modelName` when no deployment is set. Calls without tools stay on Chat Completions.
 -   An unknown value is ignored with a warning. The provider does not check which values the deployed model supports.
 
-Some reasoning models (for example gpt-6.1-terra) reject function tools combined with a `reasoning_effort` other than `none` on Chat Completions. Two setups work with such a model:
+With none of the three set, the provider behaves as 0.8.10. Models that accept function tools on Chat Completions need nothing new. Add settings only for a model that rejects that combination.
 
--   `AZURE_OPENAI_TOOL_CALL_API=chat` with `AZURE_OPENAI_TOOL_REASONING_EFFORT=none`.
--   `AZURE_OPENAI_TOOL_CALL_API=responses` with `AZURE_OPENAI_TOOL_REASONING_EFFORT` set to any effort. The configured `apiVersion` must support the Responses API.
+What a model accepts with function tools decides the setup:
+
+| The model, with function tools | Examples | Setup |
+|---|---|---|
+| Takes no reasoning parameter | gpt-4o, gpt-4.1 | Nothing. Leave all three unset. Do not use `responses`. |
+| Accepts any effort on Chat Completions | gpt-5 | Nothing. To pick an effort, set `AZURE_OPENAI_TOOL_REASONING_EFFORT`. |
+| Accepts only `none` on Chat Completions. Unset also fails, because the server then applies its default effort. | gpt-6.1-terra (checked 2026-12-07). Reported: gpt-6-luna, gpt-6-sol, gpt-5.6. | `AZURE_OPENAI_TOOL_REASONING_EFFORT=none`. For reasoning in the tool loop, use `AZURE_OPENAI_TOOL_CALL_API=responses` with any effort instead. |
+| Rejects `none` | Reported: gpt-6.1-sol, gpt-6-astra | `AZURE_OPENAI_TOOL_CALL_API=responses`. Leave `AZURE_OPENAI_TOOL_REASONING_EFFORT` unset, or set it to `low` or above. Do not set either effort to `none`. |
+
+-   Use `responses` only with reasoning models. It always requests encrypted reasoning.
+-   The configured `apiVersion` must support the Responses API.
+-   The examples marked "Reported" come from public issue reports, not from Azure documentation. Model support changes, so read the 400 message:
+
+| 400 message | Setup to use |
+|---|---|
+| `Function tools with reasoning_effort are not supported for <model> in /v1/chat/completions` | Set the tool effort to `none`, or switch to `responses`. |
+| `reasoning_effort does not support none with this model` | Use `responses` with an effort other than `none`. |
 
 ## Getting Started
 

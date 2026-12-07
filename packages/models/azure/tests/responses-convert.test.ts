@@ -105,7 +105,9 @@ describe("toResponsesInput", () => {
 			reasoning: [rs1, rs2],
 			functionCallItemIds: { call_1: "fc_1", call_2: "fc_2" },
 		});
-		const input = toResponsesInput([msg]) as Array<Record<string, unknown>>;
+		const input = toResponsesInput([msg]) as unknown as Array<
+			Record<string, unknown>
+		>;
 		expect(input.map((i) => i.id)).toEqual(["rs_1", "rs_2", "fc_1", "fc_2"]);
 	});
 

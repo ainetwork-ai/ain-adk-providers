@@ -24,17 +24,27 @@ import { messageToPromptText } from "@ainetwork/adk/utils/message-content";
 import { AzureOpenAI as AzureOpenAIClient } from "openai";
 import type {
 	ChatCompletionMessageParam as CCMessageParam,
+	ChatCompletionAssistantMessageParam,
 	ChatCompletionChunk,
 	ChatCompletionMessageFunctionToolCall,
 	ChatCompletionMessageToolCall,
 	ChatCompletionTool,
 } from "openai/resources";
+import type { ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses";
 import {
 	type AzureReasoningConfig,
 	type AzureReasoningEffort,
 	resolveReasoningConfig,
 	type ToolCallApi,
 } from "./reasoning-config";
+import {
+	attachPendingTurn,
+	type PendingToolTurn,
+	toFetchResponse,
+	toResponsesInput,
+	toResponsesTools,
+} from "./responses-convert";
+import { createResponsesStreamAdapter } from "./responses-stream";
 
 export type { AzureReasoningEffort, ToolCallApi } from "./reasoning-config";
 
@@ -74,6 +84,13 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 	private client: AzureOpenAIClient;
 	private modelName: string;
 	private reasoning: AzureReasoningConfig;
+	/** The SDK does not route /responses through deployments, so the body names it. */
+	private responsesModel: string;
+	/**
+	 * Reasoning items of a drained Responses tool turn, keyed by the messages
+	 * array core passes to both fetch and append, until the turn is appended.
+	 */
+	private pendingTurns = new WeakMap<CCMessageParam[], PendingToolTurn>();
 
 	constructor({
 		endpoint,
@@ -100,6 +117,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		};
 		this.client = new AzureOpenAIClient(options);
 		this.modelName = modelName;
+		this.responsesModel = deployment ?? modelName;
 		this.reasoning = resolveReasoningConfig({
 			reasoningEffort,
 			toolReasoningEffort,
@@ -131,6 +149,32 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		return effort ? { reasoning_effort: effort } : {};
 	}
 
+	private useResponses(functions: ChatCompletionTool[]): boolean {
+		return functions.length > 0 && this.reasoning.toolCallApi === "responses";
+	}
+
+	/**
+	 * Stateless Responses request: no previous_response_id; encrypted reasoning
+	 * rides along in the input instead.
+	 */
+	private responsesRequest(
+		messages: CCMessageParam[],
+		functions: ChatCompletionTool[],
+		options?: ModelFetchOptions,
+	): ResponseCreateParamsNonStreaming {
+		const effort = this.effortFor("tool", options);
+		return {
+			model: this.responsesModel,
+			input: toResponsesInput(messages),
+			tools: toResponsesTools(functions),
+			tool_choice: options?.toolChoice ?? "auto",
+			store: false,
+			include: ["reasoning.encrypted_content"],
+			...(effort ? { reasoning: { effort } } : {}),
+			...(options?.verbosity ? { text: { verbosity: options.verbosity } } : {}),
+		};
+	}
+
 	private getMessageRole(role: MessageRole) {
 		switch (role) {
 			case MessageRole.USER:
@@ -144,27 +188,44 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		}
 	}
 
-	private logCallStart(method: string, messageCount: number, toolCount = 0) {
+	private logCallStart(
+		method: string,
+		messageCount: number,
+		toolCount = 0,
+		api: ToolCallApi = "chat",
+	) {
 		loggers.model.debug(`[${PROVIDER}] ${method} start`, {
 			provider: PROVIDER,
 			model: this.modelName,
+			api,
 			messageCount,
 			toolCount,
 		});
 	}
 
-	private logCallSuccess(method: string, startedAt: number) {
+	private logCallSuccess(
+		method: string,
+		startedAt: number,
+		api: ToolCallApi = "chat",
+	) {
 		loggers.model.info(`[${PROVIDER}] ${method} complete`, {
 			provider: PROVIDER,
 			model: this.modelName,
+			api,
 			durationMs: Date.now() - startedAt,
 		});
 	}
 
-	private logCallFailure(method: string, startedAt: number, error: unknown) {
+	private logCallFailure(
+		method: string,
+		startedAt: number,
+		error: unknown,
+		api: ToolCallApi = "chat",
+	) {
 		loggers.model.error(`[${PROVIDER}] ${method} failed`, {
 			provider: PROVIDER,
 			model: this.modelName,
+			api,
 			durationMs: Date.now() - startedAt,
 			error: error instanceof Error ? error.message : String(error),
 		});
@@ -205,7 +266,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		messages: CCMessageParam[],
 		turn: AssistantToolCallTurn,
 	): void {
-		messages.push({
+		const message: ChatCompletionAssistantMessageParam = {
 			role: "assistant",
 			content: turn.content,
 			tool_calls: turn.toolCalls.map(
@@ -218,7 +279,14 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 					},
 				}),
 			),
-		});
+		};
+		messages.push(message);
+		// Responses path: carry this turn's reasoning to the next request.
+		const pending = this.pendingTurns.get(messages);
+		if (pending) {
+			attachPendingTurn(message, pending);
+			this.pendingTurns.delete(messages);
+		}
 	}
 
 	appendToolResult(
@@ -261,6 +329,9 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		functions: ChatCompletionTool[],
 		options?: ModelFetchOptions,
 	): Promise<FetchResponse> {
+		if (this.useResponses(functions)) {
+			return await this.fetchWithResponses(messages, functions, options);
+		}
 		if (functions.length > 0) {
 			const startedAt = Date.now();
 			this.logCallStart(
@@ -311,11 +382,36 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		return await this.fetch(messages, options);
 	}
 
+	private async fetchWithResponses(
+		messages: CCMessageParam[],
+		functions: ChatCompletionTool[],
+		options?: ModelFetchOptions,
+	): Promise<FetchResponse> {
+		const method = "fetchWithContextMessage";
+		const startedAt = Date.now();
+		this.logCallStart(method, messages.length, functions.length, "responses");
+		try {
+			const response = await this.client.responses.create(
+				this.responsesRequest(messages, functions, options),
+			);
+			this.logCallSuccess(method, startedAt, "responses");
+			return toFetchResponse(response);
+		} catch (error) {
+			this.logCallFailure(method, startedAt, error, "responses");
+			throw error;
+		}
+	}
+
 	async fetchStreamWithContextMessage(
 		messages: CCMessageParam[],
 		functions: ChatCompletionTool[],
 		options?: ModelFetchOptions,
 	): Promise<LLMStream> {
+		// A new request supersedes a turn that was drained but never appended.
+		this.pendingTurns.delete(messages);
+		if (this.useResponses(functions)) {
+			return await this.fetchStreamWithResponses(messages, functions, options);
+		}
 		const startedAt = Date.now();
 		this.logCallStart(
 			"fetchStreamWithContextMessage",
@@ -350,6 +446,33 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		}
 	}
 
+	private async fetchStreamWithResponses(
+		messages: CCMessageParam[],
+		functions: ChatCompletionTool[],
+		options?: ModelFetchOptions,
+	): Promise<LLMStream> {
+		const method = "fetchStreamWithContextMessage";
+		const startedAt = Date.now();
+		this.logCallStart(method, messages.length, functions.length, "responses");
+		try {
+			const stream = await this.client.responses.create({
+				...this.responsesRequest(messages, functions, options),
+				stream: true,
+			});
+			return this.withStreamLogging(
+				createResponsesStreamAdapter(stream, this.modelName, (turn) =>
+					this.pendingTurns.set(messages, turn),
+				),
+				method,
+				startedAt,
+				"responses",
+			);
+		} catch (error) {
+			this.logCallFailure(method, startedAt, error, "responses");
+			throw error;
+		}
+	}
+
 	/**
 	 * Wraps an LLMStream so the completion log covers the whole stream
 	 * lifetime, not just the initial request.
@@ -358,10 +481,11 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		stream: LLMStream,
 		method: string,
 		startedAt: number,
+		api: ToolCallApi = "chat",
 	): LLMStream {
-		const logSuccess = () => this.logCallSuccess(method, startedAt);
+		const logSuccess = () => this.logCallSuccess(method, startedAt, api);
 		const logFailure = (error: unknown) =>
-			this.logCallFailure(method, startedAt, error);
+			this.logCallFailure(method, startedAt, error, api);
 		return {
 			...stream,
 			async *[Symbol.asyncIterator](): AsyncIterator<StreamChunk> {

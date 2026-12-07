@@ -264,7 +264,7 @@ describe("createResponsesStreamAdapter", () => {
 		expect(warn).toHaveBeenCalled();
 	});
 
-	it("hands reasoning and fc ids to onToolTurn once after drain", async () => {
+	it("hands the turn's output items to onToolTurn once after drain", async () => {
 		const stream = createResponsesStreamAdapter(
 			events(twoCallStream()),
 			"m",
@@ -278,8 +278,44 @@ describe("createResponsesStreamAdapter", () => {
 		} while (!last.done);
 		expect(onToolTurn).toHaveBeenCalledTimes(1);
 		expect(onToolTurn).toHaveBeenCalledWith({
-			reasoning: [rs1],
-			functionCallItemIds: { call_1: "fc_1", call_2: "fc_2" },
+			items: [
+				rs1,
+				{ ...fcItem(1, 1).item, arguments: '{"x":1}' },
+				{ ...fcItem(2, 2).item, arguments: "{}" },
+			],
+		});
+	});
+
+	it("keeps interleaved reasoning, message and calls in output order", async () => {
+		const rs2 = { ...rs1, id: "rs_2", encrypted_content: "ENC_2" };
+		const msg = {
+			type: "message",
+			id: "msg_1",
+			role: "assistant",
+			status: "completed",
+			content: [{ type: "output_text", text: "t", annotations: [] }],
+		};
+		const a = fcItem(2, 1, "{}");
+		const b = fcItem(4, 2, "{}");
+		await assemble(
+			createResponsesStreamAdapter(
+				events([
+					done(0, rs1),
+					textDelta("t"),
+					done(1, msg),
+					added(2, a.item),
+					done(2, a.item),
+					done(3, rs2),
+					added(4, b.item),
+					done(4, b.item),
+					completed,
+				]),
+				"m",
+				onToolTurn,
+			),
+		);
+		expect(onToolTurn).toHaveBeenCalledWith({
+			items: [rs1, msg, a.item, rs2, b.item],
 		});
 	});
 });

@@ -2,10 +2,9 @@ import type { LLMStream, StreamChunk } from "@ainetwork/adk/types/stream";
 import { loggers } from "@ainetwork/adk/utils/logger";
 import type {
 	ResponseFunctionToolCall,
-	ResponseReasoningItem,
 	ResponseStreamEvent,
 } from "openai/resources/responses/responses";
-import type { PendingToolTurn } from "./responses-convert";
+import type { PendingToolTurn, PendingTurnItem } from "./responses-convert";
 
 interface CallState {
 	/** Dense index among function calls only (core assembles by this). */
@@ -18,8 +17,8 @@ interface CallState {
  * Adapts a Responses event stream to ADK stream chunks shaped like Chat
  * Completions deltas. Failed or error events throw so a broken call never
  * passes as an empty answer. After a clean drain with at least one function
- * call, `onToolTurn` receives the reasoning items and function_call item ids
- * to replay on the next request.
+ * call, `onToolTurn` receives the turn's reasoning, message and function_call
+ * items in output order, to replay on the next request.
  */
 export function createResponsesStreamAdapter(
 	events: AsyncIterable<ResponseStreamEvent>,
@@ -29,8 +28,8 @@ export function createResponsesStreamAdapter(
 	const metadata = { provider: "openai", api: "responses", model };
 	return {
 		async *[Symbol.asyncIterator](): AsyncIterator<StreamChunk> {
-			const reasoning: ResponseReasoningItem[] = [];
-			const functionCallItemIds: Record<string, string> = {};
+			// Completed output items by output_index, replayed in this order.
+			const turnItems = new Map<number, PendingTurnItem>();
 			const calls = new Map<number, CallState>();
 
 			function* openCall(
@@ -100,9 +99,12 @@ export function createResponsesStreamAdapter(
 								state,
 								(item.arguments ?? "").slice(state.sent),
 							);
-							if (item.id) functionCallItemIds[item.call_id] = item.id;
-						} else if (event.item.type === "reasoning") {
-							reasoning.push(event.item);
+							turnItems.set(event.output_index, item);
+						} else if (
+							event.item.type === "reasoning" ||
+							event.item.type === "message"
+						) {
+							turnItems.set(event.output_index, event.item);
 						}
 						break;
 					case "response.completed":
@@ -132,7 +134,12 @@ export function createResponsesStreamAdapter(
 				}
 			}
 
-			if (calls.size > 0) onToolTurn({ reasoning, functionCallItemIds });
+			if (calls.size > 0) {
+				const items = [...turnItems.entries()]
+					.sort(([a], [b]) => a - b)
+					.map(([, item]) => item);
+				onToolTurn({ items });
+			}
 		},
 		metadata: { provider: "openai", api: "responses" },
 	};

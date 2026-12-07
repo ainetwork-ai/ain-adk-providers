@@ -80,35 +80,50 @@ describe("toResponsesInput", () => {
 		]);
 	});
 
-	it("expands an assistant tool turn with attached reasoning in order", () => {
-		const msg = toolTurn("t");
-		attachPendingTurn(msg, {
-			reasoning: [rs1],
-			functionCallItemIds: { call_1: "fc_1" },
-		});
+	function fcOut(callId: string) {
+		return {
+			type: "function_call" as const,
+			id: `fc_${callId}`,
+			call_id: callId,
+			name: "q",
+			arguments: `{"id":"${callId}"}`,
+			status: "completed" as const,
+		};
+	}
+
+	const outMessage = {
+		type: "message" as const,
+		id: "msg_1",
+		role: "assistant" as const,
+		status: "completed" as const,
+		content: [{ type: "output_text" as const, text: "t", annotations: [] }],
+	};
+
+	it("replays the attached turn's output items as-is, in order", () => {
+		const msg = toolTurn("t", ["call_1", "call_2"]);
+		const items = [rs1, outMessage, fcOut("call_1"), rs2, fcOut("call_2")];
+		attachPendingTurn(msg, { items });
+		expect(toResponsesInput([msg])).toEqual(items);
+	});
+
+	it("rebuilds without ids or reasoning when the attached turn does not match the calls", () => {
+		const msg = toolTurn("t", ["call_1", "call_2"]);
+		attachPendingTurn(msg, { items: [rs1, fcOut("call_1")] });
 		expect(toResponsesInput([msg])).toEqual([
-			rs1,
 			{ role: "assistant", content: "t" },
 			{
 				type: "function_call",
-				id: "fc_1",
 				call_id: "call_1",
 				name: "q",
 				arguments: '{"id":"call_1"}',
 			},
+			{
+				type: "function_call",
+				call_id: "call_2",
+				name: "q",
+				arguments: '{"id":"call_2"}',
+			},
 		]);
-	});
-
-	it("keeps several reasoning items and calls in order", () => {
-		const msg = toolTurn(null, ["call_1", "call_2"]);
-		attachPendingTurn(msg, {
-			reasoning: [rs1, rs2],
-			functionCallItemIds: { call_1: "fc_1", call_2: "fc_2" },
-		});
-		const input = toResponsesInput([msg]) as unknown as Array<
-			Record<string, unknown>
-		>;
-		expect(input.map((i) => i.id)).toEqual(["rs_1", "rs_2", "fc_1", "fc_2"]);
 	});
 
 	it("omits the assistant text item when a tool turn has no text", () => {
@@ -186,7 +201,7 @@ describe("toResponsesInput", () => {
 
 	it("keeps the attached turn out of JSON, keys and spread copies", () => {
 		const msg = toolTurn("t");
-		attachPendingTurn(msg, { reasoning: [rs1], functionCallItemIds: {} });
+		attachPendingTurn(msg, { items: [rs1, fcOut("call_1")] });
 		expect(JSON.stringify(msg)).not.toContain("ENC_1");
 		expect(Object.keys(msg)).toEqual(["role", "content", "tool_calls"]);
 		const copy = { ...msg };

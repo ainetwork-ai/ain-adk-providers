@@ -7,25 +7,34 @@ import type {
 import type {
 	FunctionTool,
 	Response,
+	ResponseFunctionToolCall,
 	ResponseInputItem,
+	ResponseOutputMessage,
 	ResponseReasoningItem,
 } from "openai/resources/responses/responses";
 
 /**
  * Key of the non-enumerable property that carries a Responses tool turn's
- * reasoning items and function_call item ids on the Chat-shaped assistant
- * message. Non-enumerable: JSON, Object.keys and spread copies never see it,
- * so memory persistence and logs never carry encrypted reasoning.
+ * output items on the Chat-shaped assistant message. Non-enumerable: JSON,
+ * Object.keys and spread copies never see it, so memory persistence and logs
+ * never carry encrypted reasoning.
  */
 export const PENDING_TURN: unique symbol = Symbol(
 	"ainetwork.azure.pendingToolTurn",
 );
 
+export type PendingTurnItem =
+	| ResponseReasoningItem
+	| ResponseOutputMessage
+	| ResponseFunctionToolCall;
+
 export interface PendingToolTurn {
-	/** Reasoning output items, replayed before the turn's function calls. */
-	reasoning: ResponseReasoningItem[];
-	/** call_id → function_call item id (fc_…). */
-	functionCallItemIds: Record<string, string>;
+	/**
+	 * The turn's output items (reasoning, message, function_call) in output
+	 * order, with their ids. Replayed as-is: with `store: false` each reasoning
+	 * item must be followed by the item it produced.
+	 */
+	items: PendingTurnItem[];
 }
 
 type WithPendingTurn = ChatCompletionAssistantMessageParam & {
@@ -48,6 +57,20 @@ function readPendingTurn(
 	message: ChatCompletionAssistantMessageParam,
 ): PendingToolTurn | undefined {
 	return (message as WithPendingTurn)[PENDING_TURN];
+}
+
+/** True when the turn's function_call items are exactly the message's tool calls, in order. */
+function turnMatchesCalls(
+	turn: PendingToolTurn,
+	toolCalls: ReadonlyArray<{ id: string }>,
+): boolean {
+	const callIds = turn.items
+		.filter((item) => item.type === "function_call")
+		.map((item) => (item as ResponseFunctionToolCall).call_id);
+	return (
+		callIds.length === toolCalls.length &&
+		toolCalls.every((call, i) => call.id === callIds[i])
+	);
 }
 
 /** Flattens Chat content to a string. Only text parts are supported. */
@@ -82,17 +105,20 @@ export function toResponsesInput(
 				const toolCalls = message.tool_calls ?? [];
 				const turn =
 					toolCalls.length > 0 ? readPendingTurn(message) : undefined;
-				if (turn) input.push(...turn.reasoning);
+				if (turn && turnMatchesCalls(turn, toolCalls)) {
+					input.push(...turn.items);
+					break;
+				}
+				// No usable turn: rebuild without ids or reasoning, which would
+				// otherwise be replayed without the items they belong to.
 				const text = textOf(message.content);
 				if (text) input.push({ role: "assistant", content: text });
 				for (const call of toolCalls) {
 					if (call.type !== "function") {
 						throw new Error(`unsupported tool call type: ${call.type}`);
 					}
-					const itemId = turn?.functionCallItemIds[call.id];
 					input.push({
 						type: "function_call",
-						...(itemId ? { id: itemId } : {}),
 						call_id: call.id,
 						name: call.function.name,
 						arguments: call.function.arguments,

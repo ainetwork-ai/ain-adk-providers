@@ -20,6 +20,25 @@ This repository is managed using [Lerna](https://lerna.js.org/) and [Yarn Worksp
 
 -   [`packages/auth/firebase`](./packages/auth/firebase/): A provider to integrate with Firebase auth.
 
+## Azure OpenAI reasoning settings
+
+`@ainetwork/adk-provider-model-azure` takes three optional settings, from the constructor or from env. Env is read once, when the provider is constructed. Precedence: per-call `options.reasoning` > constructor > env > not sent.
+
+| Constructor field | Env | Values | When unset |
+|---|---|---|---|
+| `reasoningEffort` | `AZURE_OPENAI_REASONING_EFFORT` | `none` `minimal` `low` `medium` `high` `xhigh` `max` | No `reasoning_effort` is sent on calls without tools. |
+| `toolReasoningEffort` | `AZURE_OPENAI_TOOL_REASONING_EFFORT` | Same as above | No effort is sent on calls with tools. It never falls back to `reasoningEffort`. |
+| `toolCallApi` | `AZURE_OPENAI_TOOL_CALL_API` | `chat` `responses` | `chat` (Chat Completions) |
+
+-   `reasoningEffort` applies to calls without tools. `toolReasoningEffort` applies to calls with tools.
+-   With `toolCallApi` set to `responses`, calls with tools use the Responses API: `store: false`, and encrypted reasoning is carried between tool-loop turns. The request `model` is `deployment`, or `modelName` when no deployment is set. Calls without tools stay on Chat Completions.
+-   An unknown value is ignored with a warning. The provider does not check which values the deployed model supports.
+
+Some reasoning models (for example gpt-6.1-terra) reject function tools combined with a `reasoning_effort` other than `none` on Chat Completions. Two setups work with such a model:
+
+-   `AZURE_OPENAI_TOOL_CALL_API=chat` with `AZURE_OPENAI_TOOL_REASONING_EFFORT=none`.
+-   `AZURE_OPENAI_TOOL_CALL_API=responses` with `AZURE_OPENAI_TOOL_REASONING_EFFORT` set to any effort. The configured `apiVersion` must support the Responses API.
+
 ## Getting Started
 
 To see how to use this package in your project, check out our comprehensive examples:

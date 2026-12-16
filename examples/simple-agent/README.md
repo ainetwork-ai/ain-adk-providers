@@ -11,12 +11,9 @@ This example demonstrates how to build a simple agent using the AINetwork ADK (A
 ## How to Run
 
 1.  **Install dependencies:**
+    This example is a workspace member, so install from the repository root:
     ```bash
-    npm install
-    ```
-    or
-    ```bash
-    yarn
+    pnpm install
     ```
 
 2.  **Set up environment variables:**

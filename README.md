@@ -4,7 +4,7 @@ This monorepo contains official and community-driven provider packages for the [
 
 ## Packages
 
-This repository is managed using [Lerna](https://lerna.js.org/) and [Yarn Workspaces](https://classic.yarnpkg.com/lang/en/docs/workspaces/).
+This repository is managed using [Lerna](https://lerna.js.org/) (independent versioning) on top of [pnpm workspaces](https://pnpm.io/workspaces). Each package is published to npm as `@ainetwork/adk-provider-*`.
 
 ### Model Providers
 
@@ -19,6 +19,13 @@ This repository is managed using [Lerna](https://lerna.js.org/) and [Yarn Worksp
 ### Auth Providers
 
 -   [`packages/auth/firebase`](./packages/auth/firebase/): A provider to integrate with Firebase auth.
+-   [`packages/auth/google`](./packages/auth/google/): A provider to authenticate with Google identity tokens.
+-   [`packages/auth/m365`](./packages/auth/m365/): A provider to authenticate with Microsoft 365 (Entra ID) tokens.
+-   [`packages/auth/next`](./packages/auth/next/): A provider that verifies NextAuth (HS256) session JWTs issued by a Next.js frontend.
+
+### Authz Providers
+
+-   [`packages/authz/mongodb`](./packages/authz/mongodb/): A MongoDB-backed authorization (RBAC) provider.
 
 ## Getting Started
 
@@ -31,27 +38,30 @@ To see how to use this package in your project, check out our comprehensive exam
 ### Prerequisites
 
 -   [Node.js](https://nodejs.org/) (v20 or higher)
--   [Yarn](https://yarnpkg.com/)
+-   [pnpm](https://pnpm.io/) (v10; pinned via `packageManager`)
 
 ### Installation
 
-Clone the repository and install all dependencies using Yarn.
+Clone the repository and install all dependencies using pnpm.
 
 ```bash
 git clone https://github.com/ainetwork-ai/ain-adk-providers.git
 cd ain-adk-providers
-yarn install
+pnpm install
 ```
+
+> **Local ADK checkout.** The root `pnpm.overrides` pins `@ainetwork/adk` to `file:../ain-adk`, so a sibling [`ain-adk`](https://github.com/ainetwork-ai/ain-adk) checkout (built with `pnpm build`) is expected next to this repository. Package `peerDependencies` keep the registry range for publishing. pnpm copies `file:` dependencies at install time — after rebuilding the ADK, run `rm -rf node_modules && pnpm install` here to pick up the new build.
 
 ### Available Scripts
 
 You can run the following scripts from the root directory:
 
--   `yarn build`: Builds all packages using `tsup`.
--   `yarn clean`: Removes `dist` directories from all packages.
--   `yarn lint`: Checks for code quality and style issues using Biome.
--   `yarn lint:write`: Automatically fixes linting and formatting issues.
--   `yarn update:adk`: Updates the `@ainetwork/adk` dependency across all packages.
+-   `pnpm build`: Builds all packages using `tsup`.
+-   `pnpm clean`: Removes `dist` directories from all packages.
+-   `pnpm lint`: Checks for code quality and style issues using Biome.
+-   `pnpm lint:write`: Automatically fixes linting and formatting issues.
+-   `pnpm update:adk`: Updates the `@ainetwork/adk` dependency across all packages (edits `package.json` files only — run `pnpm install` afterwards). Accepts a version, dist-tag or range: `pnpm update:adk 0.8.10`.
+-   `pnpm test`: Runs the Jest test suite (`pnpm test path/to/file.test.ts` for a single file).
 
 ### Running Examples
 
@@ -64,10 +74,10 @@ This project uses Lerna to manage versioning and publishing to NPM.
 Before publishing, ensure all changes are committed. Then, run the following command:
 
 ```bash
-yarn publish
+pnpm release
 ```
 
-This will prompt you to select the new version for each changed package (if in independent mode) and publish them to the NPM registry.
+This builds every package, then runs `lerna publish --no-private`, which prompts for the new version of each changed package (independent mode) and publishes them to the NPM registry. Changes under `examples/` do not trigger a publish.
 
 ## License
 

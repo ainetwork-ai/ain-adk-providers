@@ -13,12 +13,9 @@ The agent is designed to answer user queries by utilizing various tools and AI m
 ## How to Run
 
 1.  **Install dependencies:**
+    This example is a workspace member, so install from the repository root:
     ```bash
-    npm install
-    ```
-    or
-    ```bash
-    yarn
+    pnpm install
     ```
 
 2.  **Set up environment variables:**

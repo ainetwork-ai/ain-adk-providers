@@ -151,4 +151,22 @@ describe("AzureOpenAI tool-call protocol", () => {
 			);
 		expect(toolResultIds.sort()).toEqual(assistantIds.sort());
 	});
+
+	it("appendAssistantToolCallTurn adds no hidden reasoning on the chat path", () => {
+		const provider = makeProvider();
+		const messages: ChatCompletionMessageParam[] = [];
+
+		provider.appendAssistantToolCallTurn(messages, {
+			content: null,
+			toolCalls: [
+				{
+					id: "call_1",
+					type: "function",
+					function: { name: "search", arguments: "{}" },
+				},
+			],
+		});
+
+		expect(Object.getOwnPropertySymbols(messages[0])).toEqual([]);
+	});
 });

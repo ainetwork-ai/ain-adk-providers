@@ -54,14 +54,14 @@ beforeEach(() => {
 });
 
 describe("AzureOpenAI client configuration", () => {
-	it("passes default timeout (120000ms) and maxRetries (1) to the client", () => {
+	it("passes default timeout (120000ms) and maxRetries (1) to the client", async () => {
 		makeProvider();
 		expect(MockedClient).toHaveBeenCalledWith(
 			expect.objectContaining({ timeout: 120_000, maxRetries: 1 }),
 		);
 	});
 
-	it("honors configured timeout and maxRetries", () => {
+	it("honors configured timeout and maxRetries", async () => {
 		makeProvider({ timeout: 5_000, maxRetries: 3 });
 		expect(MockedClient).toHaveBeenCalledWith(
 			expect.objectContaining({ timeout: 5_000, maxRetries: 3 }),
@@ -159,9 +159,9 @@ describe("AzureOpenAI options forwarding", () => {
 });
 
 describe("AzureOpenAI role mapping", () => {
-	it("maps MODEL history messages to role 'assistant'", () => {
+	it("maps MODEL history messages to role 'assistant'", async () => {
 		const provider = makeProvider();
-		const messages = provider.generateMessages({
+		const messages = await provider.generateMessages({
 			query: "next",
 			thread: {
 				messages: [

@@ -22,6 +22,7 @@ import { AzureOpenAI as AzureOpenAIClient } from "openai";
 import type {
 	ChatCompletionMessageParam as CCMessageParam,
 	ChatCompletionChunk,
+	ChatCompletionContentPartImage,
 	ChatCompletionMessageFunctionToolCall,
 	ChatCompletionMessageToolCall,
 	ChatCompletionTool,
@@ -30,6 +31,14 @@ import type {
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_RETRIES = 1;
 const PROVIDER = "azure-openai";
+const NATIVE_IMAGE_MIME_TYPES = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+	"image/gif",
+]);
+// ponytail: fixed per-request budget (raw bytes, ~20MB as base64); make it a constructor option if deployments differ
+const MAX_INLINE_BYTES = 15 * 1024 * 1024;
 
 export interface AzureOpenAIConfig {
 	endpoint?: string;
@@ -42,11 +51,16 @@ export interface AzureOpenAIConfig {
 	timeout?: number;
 	/** Maximum number of automatic retries. Defaults to 1. */
 	maxRetries?: number;
+	/** Send attached image artifacts as native content blocks. Defaults to
+	 * true; set false for deployments without vision input, which otherwise
+	 * reject the request. */
+	nativeInput?: boolean;
 }
 
 export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 	private client: AzureOpenAIClient;
 	private modelName: string;
+	private nativeInput: boolean;
 
 	constructor({
 		endpoint,
@@ -57,6 +71,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		modelName,
 		timeout = DEFAULT_TIMEOUT_MS,
 		maxRetries = DEFAULT_MAX_RETRIES,
+		nativeInput = true,
 	}: AzureOpenAIConfig) {
 		super();
 		const options = {
@@ -70,6 +85,7 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		};
 		this.client = new AzureOpenAIClient(options);
 		this.modelName = modelName;
+		this.nativeInput = nativeInput;
 	}
 
 	private getMessageRole(role: MessageRole) {
@@ -114,7 +130,53 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		});
 	}
 
-	generateMessages(params: ModelGenerateMessagesParams): CCMessageParam[] {
+	/**
+	 * Loads the current input's image artifacts as image_url blocks, within
+	 * MAX_INLINE_BYTES. Anything skipped or failing stays as the text
+	 * fallback already serialized into `query`.
+	 */
+	private async loadImageParts(
+		params: ModelGenerateMessagesParams,
+	): Promise<ChatCompletionContentPartImage[]> {
+		const { input, resolveArtifactContent } = params;
+		if (!this.nativeInput || !input || !resolveArtifactContent) {
+			return [];
+		}
+
+		const images: ChatCompletionContentPartImage[] = [];
+		let usedBytes = 0;
+		for (const part of input.parts) {
+			if (
+				part.kind !== "artifact" ||
+				!part.mimeType ||
+				!NATIVE_IMAGE_MIME_TYPES.has(part.mimeType) ||
+				part.size === undefined ||
+				usedBytes + part.size > MAX_INLINE_BYTES
+			) {
+				continue;
+			}
+			try {
+				const { body } = await resolveArtifactContent(part.artifactId);
+				usedBytes += part.size;
+				images.push({
+					type: "image_url",
+					image_url: {
+						url: `data:${part.mimeType};base64,${Buffer.from(body).toString("base64")}`,
+					},
+				});
+			} catch (error) {
+				loggers.model.warn(`[${PROVIDER}] artifact load failed`, {
+					artifactId: part.artifactId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+		return images;
+	}
+
+	async generateMessages(
+		params: ModelGenerateMessagesParams,
+	): Promise<CCMessageParam[]> {
 		const { query, thread, systemPrompt } = params;
 		const messages: CCMessageParam[] = !systemPrompt
 			? []
@@ -137,7 +199,13 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 						content,
 					};
 				});
-		const userContent: CCMessageParam = { role: "user", content: query };
+		const images = await this.loadImageParts(params);
+		const userContent: CCMessageParam = {
+			role: "user",
+			content: images.length
+				? [{ type: "text", text: query }, ...images]
+				: query,
+		};
 		return messages.concat(sessionContent).concat(userContent);
 	}
 

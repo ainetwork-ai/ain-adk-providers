@@ -122,3 +122,68 @@ describe("GeminiModel.generateMessages native artifact input", () => {
 		expect(messages.at(-1)).toEqual({ role: "user", parts: [{ text: QUERY }] });
 	});
 });
+
+function historyThread(sizes: Record<string, number>) {
+	const user = (artifactId: string) => ({
+		messageId: artifactId,
+		role: "USER",
+		timestamp: 1,
+		schemaVersion: 2,
+		parts: [
+			{ kind: "text", text: `look at ${artifactId}` },
+			{
+				kind: "artifact",
+				artifactId,
+				mimeType: "image/png",
+				size: sizes[artifactId],
+			},
+		],
+	});
+	return {
+		threadId: "t",
+		userId: "u",
+		type: "CHAT",
+		title: "t",
+		messages: [
+			user("old"),
+			{
+				messageId: "m",
+				role: "MODEL",
+				timestamp: 2,
+				schemaVersion: 2,
+				parts: [{ kind: "text", text: "ok" }],
+			},
+			user("new"),
+		],
+	} as never;
+}
+
+describe("GeminiModel.generateMessages history files", () => {
+	const inline = { inlineData: { mimeType: "image/png", data: "AQID" } };
+
+	it("keeps earlier files on the turn they were sent in", async () => {
+		const messages = await makeProvider().generateMessages({
+			query: "and now?",
+			thread: historyThread({ old: 3, new: 3 }),
+			resolveArtifactContent: bytes(),
+		});
+
+		expect(messages[0].parts?.[1]).toEqual(inline);
+		expect(messages[1].parts).toHaveLength(1);
+		expect(messages[2].parts?.[1]).toEqual(inline);
+		expect(messages[3]).toEqual({ role: "user", parts: [{ text: "and now?" }] });
+	});
+
+	it("drops the oldest file first when the byte budget runs out", async () => {
+		const resolve = bytes();
+		const messages = await makeProvider().generateMessages({
+			query: "and now?",
+			thread: historyThread({ old: 8 * 1024 * 1024, new: 8 * 1024 * 1024 }),
+			resolveArtifactContent: resolve,
+		});
+
+		expect(resolve.mock.calls).toEqual([["new"]]);
+		expect(messages[0].parts).toHaveLength(1);
+		expect(messages[2].parts).toHaveLength(2);
+	});
+});

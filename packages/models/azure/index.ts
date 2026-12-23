@@ -9,18 +9,14 @@ import type {
 	FetchResponse,
 	ToolCall,
 } from "@ainetwork/adk/types/connector";
-import {
-	type MessageObject,
-	MessageRole,
-	type ThreadObject,
-} from "@ainetwork/adk/types/memory";
+import { MessageRole } from "@ainetwork/adk/types/memory";
+import type { ContextMessage } from "@ainetwork/adk/types/model-context";
 import type {
 	LLMStream,
 	StreamChunk,
 	ToolCallDelta,
 } from "@ainetwork/adk/types/stream";
 import { loggers } from "@ainetwork/adk/utils/logger";
-import { messageToPromptText } from "@ainetwork/adk/utils/message-content";
 import { AzureOpenAI as AzureOpenAIClient } from "openai";
 import type {
 	ChatCompletionMessageParam as CCMessageParam,
@@ -116,31 +112,17 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 
 	generateMessages(params: {
 		query: string;
-		thread?: ThreadObject;
+		history?: ContextMessage[];
 		systemPrompt?: string;
 	}): CCMessageParam[] {
-		const { query, thread, systemPrompt } = params;
+		const { query, history = [], systemPrompt } = params;
 		const messages: CCMessageParam[] = !systemPrompt
 			? []
 			: [{ role: "system", content: systemPrompt.trim() }];
-		const sessionContent: CCMessageParam[] = !thread
-			? []
-			: thread.messages.map((message: MessageObject) => {
-					// Prefer the real query stashed in metadata when a display text was
-					// shown in its place (displayQuery), so multi-turn history carries
-					// the actual query the model saw on the first turn — not the short
-					// label. Falls back to the stored content otherwise, flattened via
-					// messageToPromptText: `parts` is `unknown[]` and rich/document
-					// messages hold objects, which this API rejects as `content`.
-					const content =
-						typeof message.metadata?.query === "string"
-							? message.metadata.query
-							: messageToPromptText(message);
-					return {
-						role: this.getMessageRole(message.role),
-						content,
-					};
-				});
+		const sessionContent: CCMessageParam[] = history.map((entry) => ({
+			role: this.getMessageRole(entry.role),
+			content: entry.text,
+		}));
 		const userContent: CCMessageParam = { role: "user", content: query };
 		return messages.concat(sessionContent).concat(userContent);
 	}
@@ -183,12 +165,27 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 		const startedAt = Date.now();
 		this.logCallStart("fetch", messages.length);
 		try {
-			const response = await this.client.chat.completions.create({
-				model: this.modelName,
-				messages,
-				reasoning_effort: options?.reasoning,
-				verbosity: options?.verbosity,
-			});
+			const response = await this.client.chat.completions.create(
+				{
+					model: this.modelName,
+					messages,
+					reasoning_effort: options?.reasoning,
+					verbosity: options?.verbosity,
+					...(options?.responseSchema
+						? {
+								response_format: {
+									type: "json_schema",
+									json_schema: {
+										name: options.responseSchema.name,
+										schema: options.responseSchema.schema,
+										strict: true,
+									},
+								},
+							}
+						: {}),
+				},
+				{ signal: options?.signal },
+			);
 			this.logCallSuccess("fetch", startedAt);
 
 			return {
@@ -213,14 +210,17 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 				functions.length,
 			);
 			try {
-				const response = await this.client.chat.completions.create({
-					model: this.modelName,
-					messages,
-					tools: functions,
-					tool_choice: options?.toolChoice ?? "auto",
-					reasoning_effort: options?.reasoning,
-					verbosity: options?.verbosity,
-				});
+				const response = await this.client.chat.completions.create(
+					{
+						model: this.modelName,
+						messages,
+						tools: functions,
+						tool_choice: options?.toolChoice ?? "auto",
+						reasoning_effort: options?.reasoning,
+						verbosity: options?.verbosity,
+					},
+					{ signal: options?.signal },
+				);
 				this.logCallSuccess("fetchWithContextMessage", startedAt);
 
 				const { content, tool_calls } = response.choices[0].message;
@@ -267,19 +267,22 @@ export class AzureOpenAI extends BaseModel<CCMessageParam, ChatCompletionTool> {
 			functions.length,
 		);
 		try {
-			const stream = await this.client.chat.completions.create({
-				model: this.modelName,
-				messages,
-				...(functions.length > 0
-					? {
-							tools: functions,
-							tool_choice: options?.toolChoice ?? "auto",
-						}
-					: {}),
-				stream: true,
-				reasoning_effort: options?.reasoning,
-				verbosity: options?.verbosity,
-			});
+			const stream = await this.client.chat.completions.create(
+				{
+					model: this.modelName,
+					messages,
+					...(functions.length > 0
+						? {
+								tools: functions,
+								tool_choice: options?.toolChoice ?? "auto",
+							}
+						: {}),
+					stream: true,
+					reasoning_effort: options?.reasoning,
+					verbosity: options?.verbosity,
+				},
+				{ signal: options?.signal },
+			);
 			return this.withStreamLogging(
 				this.createOpenAIStreamAdapter(stream),
 				"fetchStreamWithContextMessage",

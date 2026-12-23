@@ -1,3 +1,4 @@
+import { MessageRole } from "@ainetwork/adk/types/memory";
 import { loggers } from "@ainetwork/adk/utils/logger";
 import type { ChatCompletionMessageParam } from "openai/resources";
 import { AzureOpenAI } from "../index";
@@ -158,22 +159,80 @@ describe("AzureOpenAI options forwarding", () => {
 	});
 });
 
+describe("AzureOpenAI structured output", () => {
+	const responseSchema = {
+		name: "intent_routing",
+		schema: {
+			type: "object",
+			properties: { intents: { type: "array", items: { type: "string" } } },
+			required: ["intents"],
+			additionalProperties: false,
+		},
+	};
+
+	it("sends the response schema on fetch when given", async () => {
+		mockCreate.mockResolvedValue(textResponse("{}"));
+
+		await makeProvider().fetch(userMessages, { responseSchema });
+
+		const payload = mockCreate.mock.calls[0][0];
+		expect(payload.response_format).toEqual({
+			type: "json_schema",
+			json_schema: {
+				name: "intent_routing",
+				schema: responseSchema.schema,
+				strict: true,
+			},
+		});
+	});
+
+	it("omits it when not given", async () => {
+		mockCreate.mockResolvedValue(textResponse("ok"));
+
+		await makeProvider().fetch(userMessages, {
+			responseSchema: undefined,
+			signal: undefined,
+		});
+
+		const payload = mockCreate.mock.calls[0][0];
+		expect(payload).not.toHaveProperty("response_format");
+		expect(payload).not.toHaveProperty("responseSchema");
+		expect(payload).not.toHaveProperty("signal");
+	});
+});
+
+describe("AzureOpenAI abort signal", () => {
+	it("passes the abort signal as a request option", async () => {
+		const tools = makeProvider().convertToolsToFunctions([
+			{ toolName: "t1", description: "d", inputSchema: { type: "object" } },
+			// biome-ignore lint/suspicious/noExplicitAny: minimal test fixture
+		] as any);
+		const { signal } = new AbortController();
+		const provider = makeProvider();
+
+		mockCreate.mockResolvedValueOnce(textResponse("ok"));
+		await provider.fetch(userMessages, { signal });
+		mockCreate.mockResolvedValueOnce(textResponse("ok"));
+		await provider.fetchWithContextMessage(userMessages, tools, { signal });
+		mockCreate.mockResolvedValueOnce(fakeStream());
+		await provider.fetchStreamWithContextMessage(userMessages, tools, {
+			signal,
+		});
+
+		expect(mockCreate).toHaveBeenCalledTimes(3);
+		for (const [payload, requestOptions] of mockCreate.mock.calls) {
+			expect(requestOptions).toEqual({ signal });
+			expect(payload).not.toHaveProperty("signal");
+		}
+	});
+});
+
 describe("AzureOpenAI role mapping", () => {
 	it("maps MODEL history messages to role 'assistant'", () => {
 		const provider = makeProvider();
 		const messages = provider.generateMessages({
 			query: "next",
-			thread: {
-				messages: [
-					{
-						messageId: "m1",
-						role: "MODEL",
-						timestamp: 1,
-						content: { type: "text", parts: ["previous answer"] },
-					},
-				],
-				// biome-ignore lint/suspicious/noExplicitAny: minimal test fixture
-			} as any,
+			history: [{ role: MessageRole.MODEL, text: "previous answer" }],
 		});
 
 		const history = messages.find((m) => m.content === "previous answer");

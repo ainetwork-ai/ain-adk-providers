@@ -10,7 +10,11 @@ import type {
 	FetchResponse,
 	ToolCall,
 } from "@ainetwork/adk/types/connector";
-import { type MessageObject, MessageRole } from "@ainetwork/adk/types/memory";
+import {
+	type ArtifactContentPart,
+	type MessageObject,
+	MessageRole,
+} from "@ainetwork/adk/types/memory";
 import type {
 	LLMStream,
 	StreamChunk,
@@ -145,33 +149,35 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 	}
 
 	/**
-	 * Loads the current input's image/PDF artifacts as inlineData parts,
-	 * within MAX_INLINE_BYTES. Anything skipped or failing stays as the text
-	 * fallback already serialized into `query`.
+	 * Loads image/PDF artifacts among `parts` as inlineData parts while
+	 * `budget` (shared across one request, MAX_INLINE_BYTES) lasts. Anything
+	 * skipped or failing stays as the text fallback already serialized for
+	 * that message.
 	 */
 	private async loadInlineParts(
+		parts: unknown,
 		params: ModelGenerateMessagesParams,
+		budget: { usedBytes: number },
 	): Promise<Part[]> {
-		const { input, resolveArtifactContent } = params;
-		if (!this.nativeInput || !input || !resolveArtifactContent) {
+		const { resolveArtifactContent } = params;
+		if (!this.nativeInput || !resolveArtifactContent || !Array.isArray(parts)) {
 			return [];
 		}
 
 		const inlineParts: Part[] = [];
-		let usedBytes = 0;
-		for (const part of input.parts) {
+		for (const part of parts as ArtifactContentPart[]) {
 			if (
-				part.kind !== "artifact" ||
+				part?.kind !== "artifact" ||
 				!part.mimeType ||
 				!NATIVE_INPUT_MIME_TYPES.has(part.mimeType) ||
 				part.size === undefined ||
-				usedBytes + part.size > MAX_INLINE_BYTES
+				budget.usedBytes + part.size > MAX_INLINE_BYTES
 			) {
 				continue;
 			}
 			try {
 				const { body } = await resolveArtifactContent(part.artifactId);
-				usedBytes += part.size;
+				budget.usedBytes += part.size;
 				inlineParts.push({
 					inlineData: {
 						mimeType: part.mimeType,
@@ -200,6 +206,25 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 						parts: [{ text: systemPrompt.trim() }],
 					},
 				];
+		const budget = { usedBytes: 0 };
+		const inputParts = await this.loadInlineParts(
+			params.input?.parts,
+			params,
+			budget,
+		);
+		// Earlier user turns keep their files at their original position, so
+		// the request prefix stays identical across turns (context caching).
+		// Loaded newest first: when the byte budget runs out, the oldest drop.
+		// ponytail: user turns only; tool-generated files are not replayed.
+		const historyParts = new Map<MessageObject, Part[]>();
+		for (const message of [...(thread?.messages ?? [])].reverse()) {
+			if (message.role === MessageRole.USER) {
+				historyParts.set(
+					message,
+					await this.loadInlineParts(message.parts, params, budget),
+				);
+			}
+		}
 		const sessionContent: Content[] = !thread
 			? []
 			: thread.messages.map((message: MessageObject) => {
@@ -215,12 +240,12 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 							: messageToPromptText(message);
 					return {
 						role: this.getMessageRole(message.role),
-						parts: [{ text }],
+						parts: [{ text }, ...(historyParts.get(message) ?? [])],
 					};
 				});
 		const userContent: Content = {
 			role: "user",
-			parts: [{ text: query }, ...(await this.loadInlineParts(params))],
+			parts: [{ text: query }, ...inputParts],
 		};
 		return messages.concat(sessionContent).concat(userContent);
 	}

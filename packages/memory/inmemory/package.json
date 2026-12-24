@@ -21,7 +21,7 @@
     "clean": "rm -rf dist"
   },
   "peerDependencies": {
-    "@ainetwork/adk": "^0.9.0"
+    "@ainetwork/adk": "^0.9.0-beta.0"
   },
   "devDependencies": {
     "typescript": "^5.0.0"

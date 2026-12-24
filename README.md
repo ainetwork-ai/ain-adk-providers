@@ -79,6 +79,21 @@ pnpm release
 
 This builds every package, then runs `lerna publish --no-private`, which prompts for the new version of each changed package (independent mode) and publishes them to the NPM registry. Changes under `examples/` do not trigger a publish.
 
+### Releasing a beta
+
+The providers' `peerDependencies` on `@ainetwork/adk` are `^0.9.0-beta.0`, so **publish the ADK beta first** (`pnpm release:beta:first` in `ain-adk`, see its README) and check it is on npm (`npm view @ainetwork/adk@beta version`). Then, from `main` with a clean working tree and `npm whoami` working:
+
+```bash
+pnpm release:beta:first   # changed packages 0.8.10 -> 0.9.0-beta.0 (lerna publish preminor --preid beta)
+pnpm release:beta         # later betas: 0.9.0-beta.0 -> 0.9.0-beta.1, ... (lerna publish prerelease --preid beta)
+```
+
+Both build every package, let lerna commit the new versions, tag `<package>@<version>`, push, and publish under the npm dist-tag `beta` (`--dist-tag beta`). The `latest` tag is not moved, so `npm install @ainetwork/adk-provider-…` keeps resolving to the last stable release. Lerna publishes only packages changed since their last tag; a package left unchanged keeps its version.
+
+Consumers pin exact betas, for example `"@ainetwork/adk": "0.9.0-beta.0"` and `"@ainetwork/adk-provider-memory-mongodb": "0.9.0-beta.0"`, or take whatever `beta` points to with `pnpm add @ainetwork/adk-provider-memory-mongodb@beta`. A range like `^0.9.0` does not match prereleases.
+
+To promote, publish the final ADK 0.9.0 first, then run `pnpm release` and pick `0.9.0` (or `lerna publish minor --no-private`; from a prerelease, `minor` goes to 0.9.0). That publishes under `latest`. The `^0.9.0-beta.0` peer range already accepts 0.9.x; tighten it to `^0.9.0` when you no longer want betas to satisfy it.
+
 ## License
 
 This project is licensed under the MIT License.

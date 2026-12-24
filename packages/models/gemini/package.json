@@ -21,13 +21,13 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@google/genai": "^1.11.0"
+    "@google/genai": "^1.52.0"
   },
   "peerDependencies": {
     "@ainetwork/adk": "^0.8.10"
   },
   "devDependencies": {
-    "typescript": "^5.0.0"
+    "typescript": "^5.9.3"
   },
   "license": "MIT",
   "publishConfig": {

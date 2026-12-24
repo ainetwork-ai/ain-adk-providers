@@ -85,6 +85,7 @@ These packages require `@ainetwork/adk` 0.9 (peer range `^0.9.0-beta.0`).
 
 -   Model providers implement the 0.9 model interface: `generateMessages({ query, history?, systemPrompt? })`, `ModelFetchOptions.responseSchema` and `ModelFetchOptions.signal`. See the [Azure](./packages/models/azure/README.md) and [Gemini](./packages/models/gemini/README.md) READMEs.
 -   Azure needs an `apiVersion` that supports the `json_schema` response format.
+-   `memory-mongodb` and `authz-mongodb` depend on mongoose 9 (MongoDB driver 7), which requires Node.js 20.19.0 or higher. An application that uses mongoose itself must be on mongoose 9 as well; a pnpm override that forced these packages onto mongoose 9 is no longer needed.
 -   Router instructions customised in the memory store (`getSingleTriggerPrompt` / `getMultiTriggerPrompt`) should be reviewed against the ADK's "Migrating to 0.9.0 (beta)" notes.
 
 ### Releasing a beta

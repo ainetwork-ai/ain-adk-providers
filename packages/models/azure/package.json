@@ -21,13 +21,13 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "openai": "^6.9.1"
+    "openai": "^6.49.0"
   },
   "peerDependencies": {
     "@ainetwork/adk": "^0.9.0-beta.0"
   },
   "devDependencies": {
-    "typescript": "^5.0.0"
+    "typescript": "^5.9.3"
   },
   "license": "MIT",
   "publishConfig": {

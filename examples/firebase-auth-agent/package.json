@@ -10,10 +10,10 @@
     "@ainetwork/adk-provider-memory-inmemory": "*",
     "@ainetwork/adk-provider-model-azure": "*",
     "@ainetwork/adk-provider-model-gemini": "*",
-    "@modelcontextprotocol/sdk": "^1.17.0"
+    "@modelcontextprotocol/sdk": "^1.32.3"
   },
   "devDependencies": {
-    "tsx": "^4.20.3",
-    "typescript": "^5.8.3"
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
   }
 }

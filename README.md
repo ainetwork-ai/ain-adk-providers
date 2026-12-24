@@ -60,7 +60,7 @@ You can run the following scripts from the root directory:
 -   `pnpm clean`: Removes `dist` directories from all packages.
 -   `pnpm lint`: Checks for code quality and style issues using Biome.
 -   `pnpm lint:write`: Automatically fixes linting and formatting issues.
--   `pnpm update:adk`: Updates the `@ainetwork/adk` dependency across all packages (edits `package.json` files only — run `pnpm install` afterwards). Accepts a version, dist-tag or range, which it resolves against the npm registry and writes as a caret range of the resolved version: `pnpm update:adk 0.9.0-beta.0` writes `^0.9.0-beta.0` (the peer range this branch uses); `pnpm update:adk beta` writes a caret range of whatever `beta` currently points to. Do not pass a 0.8.x version on this branch: it would rewrite every peer range to the old line.
+-   `pnpm update:adk`: Updates the `@ainetwork/adk` dependency across all packages (edits `package.json` files only — run `pnpm install` afterwards). Accepts a version, dist-tag or range, which it resolves against the npm registry and writes as a caret range of the resolved version: `pnpm update:adk 0.9.0-beta.0` writes `^0.9.0-beta.0` (the peer range `main` uses); `pnpm update:adk beta` writes a caret range of whatever `beta` currently points to. Do not pass a 0.8.x version on `main`: it would rewrite every peer range to the old line.
 -   `pnpm test`: Runs the Jest test suite (`pnpm test path/to/file.test.ts` for a single file).
 
 ### Running Examples
@@ -90,7 +90,7 @@ These packages require `@ainetwork/adk` 0.9 (peer range `^0.9.0-beta.0`).
 
 ### Releasing a beta
 
-The providers' `peerDependencies` on `@ainetwork/adk` are `^0.9.0-beta.0`, so **publish the ADK beta first** (`pnpm release:beta:first` in `ain-adk`, see its README) and check it is on npm (`npm view @ainetwork/adk@beta version`). Then, on the beta branch (`beta/0.9.0`, pushed with its own upstream: `git push -u origin beta/0.9.0`; `main` stays on the stable line) with a clean working tree and `npm whoami` working:
+The providers' `peerDependencies` on `@ainetwork/adk` are `^0.9.0-beta.0`, so **publish the ADK beta first** (`pnpm release:beta:first` in `ain-adk`, see its README) and check it is on npm (`npm view @ainetwork/adk@beta version`). Betas are cut from `main`, which carries the next version; the previous stable line is maintained on the `0.8.x` branch. On `main`, with a clean working tree and `npm whoami` working:
 
 ```bash
 pnpm release:beta:first   # changed packages 0.8.10 -> 0.9.0-beta.0 (lerna publish preminor --preid beta)
@@ -101,7 +101,7 @@ Both build every package, let lerna commit the new versions, tag `<package>@<ver
 
 Consumers pin exact betas, for example `"@ainetwork/adk": "0.9.0-beta.0"` and `"@ainetwork/adk-provider-memory-mongodb": "0.9.0-beta.0"`, or take whatever `beta` points to with `pnpm add @ainetwork/adk-provider-memory-mongodb@beta`. A range like `^0.9.0` does not match prereleases.
 
-To promote, publish the final ADK 0.9.0 first, merge the beta branch into `main`, then run `pnpm release minor`. The `release` script is `lerna run build && lerna publish --no-private`, and pnpm appends the argument to the script's last command, so this builds and runs `lerna publish --no-private minor`: an explicit bump with no version prompt, and from a prerelease `minor` graduates to 0.9.0. Plain `pnpm release` prompts per package and may find nothing to publish for packages unchanged since their last beta; a bare `lerna publish minor` skips the build. This publishes under `latest`. The `^0.9.0-beta.0` peer range already accepts 0.9.x; tighten it to `^0.9.0` when you no longer want betas to satisfy it.
+To promote, publish the final ADK 0.9.0 first, then on `main` run `pnpm release minor`. The `release` script is `lerna run build && lerna publish --no-private`, and pnpm appends the argument to the script's last command, so this builds and runs `lerna publish --no-private minor`: an explicit bump with no version prompt, and from a prerelease `minor` graduates to 0.9.0. Plain `pnpm release` prompts per package and may find nothing to publish for packages unchanged since their last beta; a bare `lerna publish minor` skips the build. This publishes under `latest`. The `^0.9.0-beta.0` peer range already accepts 0.9.x; tighten it to `^0.9.0` when you no longer want betas to satisfy it.
 
 ## License
 

@@ -1,3 +1,4 @@
+import { MessageRole } from "@ainetwork/adk/types/memory";
 import { loggers } from "@ainetwork/adk/utils/logger";
 import type { Content } from "@google/genai";
 import { GeminiModel } from "../index";
@@ -168,6 +169,103 @@ describe("GeminiModel empty-tools guard", () => {
 
 		const payload = mockGenerateContent.mock.calls[0][0];
 		expect(JSON.stringify(payload)).not.toContain("functionDeclarations");
+	});
+});
+
+describe("GeminiModel.generateMessages history", () => {
+	it("maps history entries to role/content in order", () => {
+		const messages = makeProvider().generateMessages({
+			query: "next",
+			systemPrompt: "sys",
+			history: [
+				{ role: MessageRole.USER, text: "q" },
+				{ role: MessageRole.MODEL, text: "a" },
+			],
+		});
+
+		expect(messages).toEqual([
+			{ role: "system", parts: [{ text: "sys" }] },
+			{ role: "user", parts: [{ text: "q" }] },
+			{ role: "model", parts: [{ text: "a" }] },
+			{ role: "user", parts: [{ text: "next" }] },
+		]);
+	});
+
+	it("does not read message metadata", () => {
+		// Entries carry only role and text; there is no metadata to consult.
+		const messages = makeProvider().generateMessages({
+			query: "next",
+			history: [{ role: MessageRole.USER, text: "plain" }],
+		});
+
+		expect(messages).toEqual([
+			{ role: "user", parts: [{ text: "plain" }] },
+			{ role: "user", parts: [{ text: "next" }] },
+		]);
+	});
+});
+
+describe("GeminiModel structured output", () => {
+	const responseSchema = {
+		name: "intent_routing",
+		schema: {
+			type: "object",
+			properties: { intents: { type: "array", items: { type: "string" } } },
+			required: ["intents"],
+			additionalProperties: false,
+		},
+	};
+
+	it("sends the response schema on fetch when given", async () => {
+		mockGenerateContent.mockResolvedValue({ text: "{}" });
+
+		await makeProvider().fetch(userMessages, { responseSchema });
+
+		const { config } = mockGenerateContent.mock.calls[0][0];
+		expect(config.responseMimeType).toBe("application/json");
+		expect(config.responseJsonSchema).toEqual(responseSchema.schema);
+	});
+
+	it("omits it when not given", async () => {
+		mockGenerateContent.mockResolvedValue({ text: "ok" });
+
+		await makeProvider().fetch(userMessages, {
+			responseSchema: undefined,
+			signal: undefined,
+		});
+
+		const { config } = mockGenerateContent.mock.calls[0][0];
+		expect(config).not.toHaveProperty("responseMimeType");
+		expect(config).not.toHaveProperty("responseJsonSchema");
+		expect(config).not.toHaveProperty("abortSignal");
+	});
+});
+
+describe("GeminiModel abort signal", () => {
+	it("passes the abort signal as a request option", async () => {
+		const provider = makeProvider();
+		const tools = provider.convertToolsToFunctions([
+			{ toolName: "t1", description: "d", inputSchema: { type: "object" } },
+			// biome-ignore lint/suspicious/noExplicitAny: minimal test fixture
+		] as any);
+		const { signal } = new AbortController();
+
+		mockGenerateContent.mockResolvedValue({ text: "ok" });
+		mockGenerateContentStream.mockResolvedValue(fakeGeminiStream());
+		await provider.fetch(userMessages, { signal });
+		await provider.fetchWithContextMessage(userMessages, tools, { signal });
+		await provider.fetchStreamWithContextMessage(userMessages, tools, {
+			signal,
+		});
+
+		const payloads = [
+			...mockGenerateContent.mock.calls,
+			...mockGenerateContentStream.mock.calls,
+		].map(([payload]) => payload);
+		expect(payloads).toHaveLength(3);
+		for (const payload of payloads) {
+			expect(payload.config.abortSignal).toBe(signal);
+		}
 	});
 });
 

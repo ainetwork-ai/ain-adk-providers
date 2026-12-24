@@ -9,18 +9,14 @@ import type {
 	FetchResponse,
 	ToolCall,
 } from "@ainetwork/adk/types/connector";
-import {
-	type MessageObject,
-	MessageRole,
-	type ThreadObject,
-} from "@ainetwork/adk/types/memory";
+import { MessageRole } from "@ainetwork/adk/types/memory";
+import type { ContextMessage } from "@ainetwork/adk/types/model-context";
 import type {
 	LLMStream,
 	StreamChunk,
 	ToolCallDelta,
 } from "@ainetwork/adk/types/stream";
 import { loggers } from "@ainetwork/adk/utils/logger";
-import { messageToPromptText } from "@ainetwork/adk/utils/message-content";
 import {
 	type Content,
 	type FunctionCall,
@@ -134,10 +130,10 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 
 	generateMessages(params: {
 		query: string;
-		thread?: ThreadObject;
+		history?: ContextMessage[];
 		systemPrompt?: string;
 	}): Content[] {
-		const { query, thread, systemPrompt } = params;
+		const { query, history = [], systemPrompt } = params;
 		const messages: Content[] = !systemPrompt
 			? []
 			: [
@@ -146,24 +142,10 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 						parts: [{ text: systemPrompt.trim() }],
 					},
 				];
-		const sessionContent: Content[] = !thread
-			? []
-			: thread.messages.map((message: MessageObject) => {
-					// Prefer the real query stashed in metadata when a display text was
-					// shown in its place (displayQuery), so multi-turn history carries
-					// the actual query the model saw on the first turn — not the short
-					// label. Falls back to the stored content otherwise, flattened via
-					// messageToPromptText: `parts` is `unknown[]` and rich/document
-					// messages hold objects, which must never reach the API as text.
-					const text =
-						typeof message.metadata?.query === "string"
-							? message.metadata.query
-							: messageToPromptText(message);
-					return {
-						role: this.getMessageRole(message.role),
-						parts: [{ text }],
-					};
-				});
+		const sessionContent: Content[] = history.map((entry) => ({
+			role: this.getMessageRole(entry.role),
+			parts: [{ text: entry.text }],
+		}));
 		const userContent: Content = { role: "user", parts: [{ text: query }] };
 		return messages.concat(sessionContent).concat(userContent);
 	}
@@ -217,7 +199,7 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 		messages: Content[],
 		options?: ModelFetchOptions,
 	): Promise<FetchResponse> {
-		void options; // No Gemini equivalent for reasoning/verbosity; kept for parity.
+		// No Gemini equivalent for reasoning/verbosity; only schema and signal apply.
 		const startedAt = Date.now();
 		this.logCallStart("fetch", messages.length);
 		try {
@@ -225,6 +207,13 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 				this.splitSystemInstruction(messages);
 			const config: GenerateContentConfig = {
 				...(systemInstruction ? { systemInstruction } : {}),
+				...(options?.responseSchema
+					? {
+							responseMimeType: "application/json",
+							responseJsonSchema: options.responseSchema.schema,
+						}
+					: {}),
+				...(options?.signal ? { abortSignal: options.signal } : {}),
 			};
 			const response = await this.client.models.generateContent({
 				model: this.modelName,
@@ -268,6 +257,7 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 						toolConfig: {
 							functionCallingConfig: { mode: toolChoiceMode },
 						},
+						...(options?.signal ? { abortSignal: options.signal } : {}),
 					},
 				});
 				this.logCallSuccess("fetchWithContextMessage", startedAt);
@@ -327,6 +317,7 @@ export class GeminiModel extends BaseModel<Content, FunctionDeclaration> {
 							},
 						}
 					: {}),
+				...(options?.signal ? { abortSignal: options.signal } : {}),
 			};
 			const stream = await this.client.models.generateContentStream({
 				model: this.modelName,

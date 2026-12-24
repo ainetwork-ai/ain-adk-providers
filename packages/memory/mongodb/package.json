@@ -4,7 +4,7 @@
   "author": "AI Network (https://ainetwork.ai)",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19.0"
   },
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -28,10 +28,10 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "mongoose": "^8.24.15"
+    "mongoose": "^9.13.2"
   },
   "peerDependencies": {
-    "@ainetwork/adk": "^0.8.10"
+    "@ainetwork/adk": "^0.9.0-beta.0"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

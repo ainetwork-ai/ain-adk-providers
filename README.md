@@ -81,7 +81,7 @@ This builds every package, then runs `lerna publish --no-private`, which prompts
 
 ### Releasing a beta
 
-The providers' `peerDependencies` on `@ainetwork/adk` are `^0.9.0-beta.0`, so **publish the ADK beta first** (`pnpm release:beta:first` in `ain-adk`, see its README) and check it is on npm (`npm view @ainetwork/adk@beta version`). Then, from `main` with a clean working tree and `npm whoami` working:
+The providers' `peerDependencies` on `@ainetwork/adk` are `^0.9.0-beta.0`, so **publish the ADK beta first** (`pnpm release:beta:first` in `ain-adk`, see its README) and check it is on npm (`npm view @ainetwork/adk@beta version`). Then, on the beta branch (`beta/0.9.0`, pushed with its own upstream: `git push -u origin beta/0.9.0`; `main` stays on the stable line) with a clean working tree and `npm whoami` working:
 
 ```bash
 pnpm release:beta:first   # changed packages 0.8.10 -> 0.9.0-beta.0 (lerna publish preminor --preid beta)
@@ -92,7 +92,7 @@ Both build every package, let lerna commit the new versions, tag `<package>@<ver
 
 Consumers pin exact betas, for example `"@ainetwork/adk": "0.9.0-beta.0"` and `"@ainetwork/adk-provider-memory-mongodb": "0.9.0-beta.0"`, or take whatever `beta` points to with `pnpm add @ainetwork/adk-provider-memory-mongodb@beta`. A range like `^0.9.0` does not match prereleases.
 
-To promote, publish the final ADK 0.9.0 first, then run `pnpm release` and pick `0.9.0` (or `lerna publish minor --no-private`; from a prerelease, `minor` goes to 0.9.0). That publishes under `latest`. The `^0.9.0-beta.0` peer range already accepts 0.9.x; tighten it to `^0.9.0` when you no longer want betas to satisfy it.
+To promote, publish the final ADK 0.9.0 first, merge the beta branch into `main`, then run `pnpm release` and pick `0.9.0` (or `lerna publish minor --no-private`; from a prerelease, `minor` goes to 0.9.0). That publishes under `latest`. The `^0.9.0-beta.0` peer range already accepts 0.9.x; tighten it to `^0.9.0` when you no longer want betas to satisfy it.
 
 ## License
 

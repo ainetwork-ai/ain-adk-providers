@@ -21,15 +21,15 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "jsonwebtoken": "^9.0.2"
+    "jsonwebtoken": "^9.0.3"
   },
   "peerDependencies": {
     "@ainetwork/adk": "^0.8.10"
   },
   "devDependencies": {
-    "@types/express": "^4.17.21",
-    "@types/jsonwebtoken": "^9.0.7",
-    "typescript": "^5.0.0"
+    "@types/express": "^4.17.25",
+    "@types/jsonwebtoken": "^9.0.10",
+    "typescript": "^5.9.3"
   },
   "license": "MIT",
   "publishConfig": {

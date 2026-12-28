@@ -28,13 +28,13 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "mongoose": "^8.16.5"
+    "mongoose": "^8.24.15"
   },
   "peerDependencies": {
     "@ainetwork/adk": "^0.8.10"
   },
   "devDependencies": {
-    "typescript": "^5.0.0"
+    "typescript": "^5.9.3"
   },
   "license": "MIT",
   "publishConfig": {

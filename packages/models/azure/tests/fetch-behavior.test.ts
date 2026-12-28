@@ -3,10 +3,12 @@ import type { ChatCompletionMessageParam } from "openai/resources";
 import { AzureOpenAI } from "../index";
 
 const mockCreate = jest.fn();
+const mockResponsesCreate = jest.fn();
 
 jest.mock("openai", () => ({
 	AzureOpenAI: jest.fn().mockImplementation(() => ({
 		chat: { completions: { create: mockCreate } },
+		responses: { create: mockResponsesCreate },
 	})),
 }));
 
@@ -50,6 +52,7 @@ const userMessages: ChatCompletionMessageParam[] = [
 
 beforeEach(() => {
 	mockCreate.mockReset();
+	mockResponsesCreate.mockReset();
 	MockedClient.mockClear();
 });
 
@@ -158,6 +161,134 @@ describe("AzureOpenAI options forwarding", () => {
 	});
 });
 
+describe("AzureOpenAI reasoning effort config", () => {
+	const ENV_KEYS = [
+		"AZURE_OPENAI_REASONING_EFFORT",
+		"AZURE_OPENAI_TOOL_REASONING_EFFORT",
+		"AZURE_OPENAI_TOOL_CALL_API",
+	];
+
+	function setEnv(values: Record<string, string>) {
+		for (const [k, v] of Object.entries(values)) process.env[k] = v;
+	}
+
+	function oneTool(provider: AzureOpenAI) {
+		return provider.convertToolsToFunctions([
+			{ toolName: "t1", description: "d", inputSchema: { type: "object" } },
+			// biome-ignore lint/suspicious/noExplicitAny: minimal test fixture
+		] as any);
+	}
+
+	afterEach(() => {
+		for (const k of ENV_KEYS) delete process.env[k];
+	});
+
+	it("fetch uses AZURE_OPENAI_REASONING_EFFORT", async () => {
+		setEnv({ AZURE_OPENAI_REASONING_EFFORT: "high" });
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = makeProvider();
+
+		await provider.fetch(userMessages);
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("high");
+	});
+
+	it("chat tool call uses AZURE_OPENAI_TOOL_REASONING_EFFORT", async () => {
+		setEnv({
+			AZURE_OPENAI_REASONING_EFFORT: "high",
+			AZURE_OPENAI_TOOL_REASONING_EFFORT: "none",
+		});
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = makeProvider();
+
+		await provider.fetchWithContextMessage(userMessages, oneTool(provider));
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("none");
+	});
+
+	it("stream with functions uses the tool effort", async () => {
+		setEnv({
+			AZURE_OPENAI_REASONING_EFFORT: "medium",
+			AZURE_OPENAI_TOOL_REASONING_EFFORT: "none",
+		});
+		mockCreate.mockResolvedValue(fakeStream());
+		const provider = makeProvider();
+
+		await provider.fetchStreamWithContextMessage(
+			userMessages,
+			oneTool(provider),
+		);
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("none");
+	});
+
+	it("stream without functions uses the plain effort", async () => {
+		setEnv({
+			AZURE_OPENAI_REASONING_EFFORT: "medium",
+			AZURE_OPENAI_TOOL_REASONING_EFFORT: "none",
+		});
+		mockCreate.mockResolvedValue(fakeStream());
+		const provider = makeProvider();
+
+		await provider.fetchStreamWithContextMessage(userMessages, []);
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("medium");
+	});
+
+	it("tool call does not borrow the plain effort", async () => {
+		setEnv({ AZURE_OPENAI_REASONING_EFFORT: "high" });
+		mockCreate.mockResolvedValue(fakeStream());
+		const provider = makeProvider();
+
+		await provider.fetchStreamWithContextMessage(
+			userMessages,
+			oneTool(provider),
+		);
+
+		expect(Object.hasOwn(mockCreate.mock.calls[0][0], "reasoning_effort")).toBe(
+			false,
+		);
+	});
+
+	it("options.reasoning wins over env", async () => {
+		setEnv({ AZURE_OPENAI_REASONING_EFFORT: "high" });
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = makeProvider();
+
+		await provider.fetch(userMessages, { reasoning: "low" });
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("low");
+	});
+
+	it("constructor reasoningEffort wins over env", async () => {
+		setEnv({ AZURE_OPENAI_REASONING_EFFORT: "high" });
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = new AzureOpenAI({
+			endpoint: "https://example.azure.test",
+			apiKey: "test-key",
+			apiVersion: "2024-10-21",
+			modelName: "gpt-test",
+			reasoningEffort: "max",
+		});
+
+		await provider.fetch(userMessages);
+
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("max");
+	});
+
+	it("no config sends no reasoning_effort", async () => {
+		mockCreate.mockResolvedValue(textResponse("ok"));
+		const provider = makeProvider();
+
+		await provider.fetch(userMessages);
+		await provider.fetchWithContextMessage(userMessages, oneTool(provider));
+
+		for (const [payload] of mockCreate.mock.calls) {
+			expect(Object.hasOwn(payload, "reasoning_effort")).toBe(false);
+		}
+	});
+});
+
 describe("AzureOpenAI role mapping", () => {
 	it("maps MODEL history messages to role 'assistant'", () => {
 		const provider = makeProvider();
@@ -260,6 +391,357 @@ describe("AzureOpenAI model-call logging", () => {
 		expect(infoSpy).toHaveBeenCalledWith(
 			expect.any(String),
 			expect.objectContaining({ durationMs: expect.any(Number) }),
+		);
+	});
+});
+
+describe("AzureOpenAI Responses tool-call path", () => {
+	const ENV_KEYS = [
+		"AZURE_OPENAI_REASONING_EFFORT",
+		"AZURE_OPENAI_TOOL_REASONING_EFFORT",
+		"AZURE_OPENAI_TOOL_CALL_API",
+	];
+
+	afterEach(() => {
+		for (const k of ENV_KEYS) delete process.env[k];
+		jest.restoreAllMocks();
+	});
+
+	function responsesProvider(env: Record<string, string> = {}): AzureOpenAI {
+		process.env.AZURE_OPENAI_TOOL_CALL_API = "responses";
+		for (const [k, v] of Object.entries(env)) process.env[k] = v;
+		return new AzureOpenAI({
+			endpoint: "https://example.azure.test",
+			apiKey: "test-key",
+			apiVersion: "2024-10-21",
+			deployment: "dep-test",
+			modelName: "gpt-test",
+		});
+	}
+
+	function oneTool(provider: AzureOpenAI) {
+		return provider.convertToolsToFunctions([
+			{ toolName: "q", description: "d", inputSchema: { type: "object" } },
+			// biome-ignore lint/suspicious/noExplicitAny: minimal test fixture
+		] as any);
+	}
+
+	async function* toolTurnEvents(tag: string) {
+		yield {
+			type: "response.output_item.done",
+			output_index: 0,
+			item: {
+				id: `rs_${tag}`,
+				type: "reasoning",
+				summary: [],
+				encrypted_content: `ENC_${tag}`,
+			},
+		};
+		const call = {
+			type: "function_call",
+			id: `fc_${tag}`,
+			call_id: `call_${tag}`,
+			name: "q",
+			arguments: "",
+		};
+		yield { type: "response.output_item.added", output_index: 1, item: call };
+		yield {
+			type: "response.output_item.done",
+			output_index: 1,
+			item: { ...call, arguments: "{}" },
+		};
+		yield { type: "response.completed", response: { output: [] } };
+	}
+
+	async function* textEvents() {
+		yield { type: "response.output_text.delta", delta: "done" };
+		yield { type: "response.completed", response: { output: [] } };
+	}
+
+	async function drain(stream: AsyncIterable<unknown>) {
+		for await (const _ of stream) {
+			// drain
+		}
+	}
+
+	function appendTurn(
+		provider: AzureOpenAI,
+		messages: ChatCompletionMessageParam[],
+		tag: string,
+	) {
+		provider.appendAssistantToolCallTurn(messages, {
+			content: null,
+			toolCalls: [
+				{
+					id: `call_${tag}`,
+					type: "function",
+					function: { name: "q", arguments: "{}" },
+				},
+			],
+		});
+		provider.appendToolResult(messages, {
+			toolCallId: `call_${tag}`,
+			toolName: "q",
+			content: `result_${tag}`,
+		});
+	}
+
+	it("default config sends tool calls to chat.completions", async () => {
+		mockCreate.mockResolvedValue(fakeStream());
+		const provider = makeProvider();
+
+		await provider.fetchStreamWithContextMessage(
+			userMessages,
+			oneTool(provider),
+		);
+
+		expect(mockCreate).toHaveBeenCalledTimes(1);
+		expect(mockResponsesCreate).not.toHaveBeenCalled();
+	});
+
+	it("responses mode sends tool calls to responses.create", async () => {
+		mockResponsesCreate.mockResolvedValue(toolTurnEvents("1"));
+		const provider = responsesProvider({
+			AZURE_OPENAI_TOOL_REASONING_EFFORT: "high",
+		});
+
+		await drain(
+			await provider.fetchStreamWithContextMessage(
+				userMessages,
+				oneTool(provider),
+			),
+		);
+
+		expect(mockCreate).not.toHaveBeenCalled();
+		const payload = mockResponsesCreate.mock.calls[0][0];
+		expect(payload).toEqual(
+			expect.objectContaining({
+				model: "dep-test",
+				input: [{ role: "user", content: "hello" }],
+				store: false,
+				include: ["reasoning.encrypted_content"],
+				reasoning: { effort: "high" },
+				tool_choice: "auto",
+				stream: true,
+				tools: [
+					expect.objectContaining({
+						type: "function",
+						name: "q",
+						strict: false,
+					}),
+				],
+			}),
+		);
+		expect("previous_response_id" in payload).toBe(false);
+	});
+
+	it("omits reasoning when no tool effort is set", async () => {
+		mockResponsesCreate.mockResolvedValue(textEvents());
+		const provider = responsesProvider({
+			AZURE_OPENAI_REASONING_EFFORT: "high",
+		});
+
+		await drain(
+			await provider.fetchStreamWithContextMessage(
+				userMessages,
+				oneTool(provider),
+			),
+		);
+
+		expect("reasoning" in mockResponsesCreate.mock.calls[0][0]).toBe(false);
+	});
+
+	it("responses mode keeps no-tool calls on chat with the plain effort", async () => {
+		const provider = responsesProvider({
+			AZURE_OPENAI_REASONING_EFFORT: "low",
+			AZURE_OPENAI_TOOL_REASONING_EFFORT: "high",
+		});
+		mockCreate.mockResolvedValueOnce(textResponse("ok"));
+		mockCreate.mockResolvedValueOnce(fakeStream());
+
+		await provider.fetch(userMessages);
+		await provider.fetchStreamWithContextMessage(userMessages, []);
+
+		expect(mockResponsesCreate).not.toHaveBeenCalled();
+		expect(mockCreate.mock.calls[0][0].reasoning_effort).toBe("low");
+		expect(mockCreate.mock.calls[1][0].reasoning_effort).toBe("low");
+	});
+
+	it("round-trips reasoning into the next request", async () => {
+		const provider = responsesProvider();
+		const messages: ChatCompletionMessageParam[] = [
+			{ role: "user", content: "hello" },
+		];
+		const tools = oneTool(provider);
+		mockResponsesCreate.mockResolvedValueOnce(toolTurnEvents("1"));
+		mockResponsesCreate.mockResolvedValueOnce(textEvents());
+
+		await drain(await provider.fetchStreamWithContextMessage(messages, tools));
+		appendTurn(provider, messages, "1");
+		await drain(await provider.fetchStreamWithContextMessage(messages, tools));
+
+		expect(mockResponsesCreate.mock.calls[1][0].input).toEqual([
+			{ role: "user", content: "hello" },
+			{
+				id: "rs_1",
+				type: "reasoning",
+				summary: [],
+				encrypted_content: "ENC_1",
+			},
+			{
+				type: "function_call",
+				id: "fc_1",
+				call_id: "call_1",
+				name: "q",
+				arguments: "{}",
+			},
+			{ type: "function_call_output", call_id: "call_1", output: "result_1" },
+		]);
+	});
+
+	it("does not leak reasoning across concurrent message arrays", async () => {
+		const provider = responsesProvider();
+		const a: ChatCompletionMessageParam[] = [{ role: "user", content: "a" }];
+		const b: ChatCompletionMessageParam[] = [{ role: "user", content: "b" }];
+		const tools = oneTool(provider);
+		mockResponsesCreate.mockResolvedValueOnce(toolTurnEvents("A"));
+		mockResponsesCreate.mockResolvedValueOnce(toolTurnEvents("B"));
+		mockResponsesCreate.mockResolvedValue(textEvents());
+
+		const streamA = await provider.fetchStreamWithContextMessage(a, tools);
+		const streamB = await provider.fetchStreamWithContextMessage(b, tools);
+		await drain(streamA);
+		await drain(streamB);
+		appendTurn(provider, b, "B");
+		appendTurn(provider, a, "A");
+		await drain(await provider.fetchStreamWithContextMessage(a, tools));
+		await drain(await provider.fetchStreamWithContextMessage(b, tools));
+
+		const nextA = JSON.stringify(mockResponsesCreate.mock.calls[2][0].input);
+		const nextB = JSON.stringify(mockResponsesCreate.mock.calls[3][0].input);
+		expect(nextA).toContain("ENC_A");
+		expect(nextA).not.toContain("ENC_B");
+		expect(nextB).toContain("ENC_B");
+		expect(nextB).not.toContain("ENC_A");
+	});
+
+	it("drops a pending turn that was never appended", async () => {
+		const provider = responsesProvider();
+		const messages: ChatCompletionMessageParam[] = [
+			{ role: "user", content: "hello" },
+		];
+		const tools = oneTool(provider);
+		mockResponsesCreate.mockResolvedValueOnce(toolTurnEvents("1"));
+		mockResponsesCreate.mockResolvedValueOnce(textEvents());
+		mockResponsesCreate.mockResolvedValue(textEvents());
+
+		await drain(await provider.fetchStreamWithContextMessage(messages, tools));
+		await drain(await provider.fetchStreamWithContextMessage(messages, tools));
+		appendTurn(provider, messages, "2");
+		await drain(await provider.fetchStreamWithContextMessage(messages, tools));
+
+		expect(
+			JSON.stringify(mockResponsesCreate.mock.calls[2][0].input),
+		).not.toContain("ENC_1");
+	});
+
+	it("falls back to chat without reasoning when functions empty mid-loop", async () => {
+		const provider = responsesProvider({
+			AZURE_OPENAI_REASONING_EFFORT: "low",
+		});
+		const messages: ChatCompletionMessageParam[] = [
+			{ role: "user", content: "hello" },
+		];
+		mockResponsesCreate.mockResolvedValueOnce(toolTurnEvents("1"));
+		mockCreate.mockResolvedValueOnce(fakeStream());
+
+		await drain(
+			await provider.fetchStreamWithContextMessage(messages, oneTool(provider)),
+		);
+		appendTurn(provider, messages, "1");
+		await drain(await provider.fetchStreamWithContextMessage(messages, []));
+
+		expect(mockCreate).toHaveBeenCalledTimes(1);
+		const payload = mockCreate.mock.calls[0][0];
+		expect(JSON.stringify(payload.messages)).not.toContain("ENC_1");
+		expect(payload.reasoning_effort).toBe("low");
+	});
+
+	it("maps verbosity to text.verbosity", async () => {
+		mockResponsesCreate.mockResolvedValue(textEvents());
+		const provider = responsesProvider();
+
+		await drain(
+			await provider.fetchStreamWithContextMessage(
+				userMessages,
+				oneTool(provider),
+				{ verbosity: "low" },
+			),
+		);
+
+		expect(mockResponsesCreate.mock.calls[0][0].text).toEqual({
+			verbosity: "low",
+		});
+	});
+
+	it("passes toolChoice required through", async () => {
+		mockResponsesCreate.mockResolvedValue(textEvents());
+		const provider = responsesProvider();
+
+		await drain(
+			await provider.fetchStreamWithContextMessage(
+				userMessages,
+				oneTool(provider),
+				{ toolChoice: "required" },
+			),
+		);
+
+		expect(mockResponsesCreate.mock.calls[0][0].tool_choice).toBe("required");
+	});
+
+	it("returns { __raw } for broken non-stream tool arguments", async () => {
+		mockResponsesCreate.mockResolvedValue({
+			output: [
+				{
+					type: "function_call",
+					id: "fc_1",
+					call_id: "call_1",
+					name: "q",
+					arguments: "{bad",
+				},
+			],
+		});
+		const provider = responsesProvider();
+
+		const result = await provider.fetchWithContextMessage(
+			userMessages,
+			oneTool(provider),
+		);
+
+		expect(mockCreate).not.toHaveBeenCalled();
+		expect("stream" in mockResponsesCreate.mock.calls[0][0]).toBe(false);
+		expect(result).toEqual({
+			content: undefined,
+			toolCalls: [{ name: "q", arguments: { __raw: "{bad" } }],
+		});
+	});
+
+	it("logs which API served the call", async () => {
+		const debugSpy = jest.spyOn(loggers.model, "debug").mockImplementation();
+		jest.spyOn(loggers.model, "info").mockImplementation();
+		mockResponsesCreate.mockResolvedValue(textEvents());
+		const provider = responsesProvider();
+
+		await drain(
+			await provider.fetchStreamWithContextMessage(
+				userMessages,
+				oneTool(provider),
+			),
+		);
+
+		expect(debugSpy).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({ api: "responses" }),
 		);
 	});
 });

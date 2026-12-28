@@ -1,5 +1,9 @@
 # AINetwork ADK Providers
 
+> **These packages have moved.** From 0.9 on, the `@ainetwork/adk-provider-*` packages are developed and released in the [`ain-adk`](https://github.com/ainetwork-ai/ain-adk) repository, under [`packages/providers`](https://github.com/ainetwork-ai/ain-adk/tree/main/packages/providers), together with the SDK. Package names on npm are unchanged.
+>
+> This repository now holds only the 0.8.x line (`main` and `0.8.x`), for patch releases. Please open issues and pull requests for 0.9 and later in `ain-adk`. See its [README](https://github.com/ainetwork-ai/ain-adk#readme) for adding a provider and for releases.
+
 This monorepo contains official and community-driven provider packages for the [AINetwork Agent Development Kit (ADK)](https://github.com/ainetwork-ai/ain-adk). These packages extend the capabilities of ADK agents by enabling them to connect to various Large Language Models (LLMs) and memory/database systems.
 
 ## Packages
